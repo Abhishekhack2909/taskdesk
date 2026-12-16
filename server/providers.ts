@@ -31,6 +31,7 @@ import { accountLoginCommand, activeAccount, accountOf as claudeAccountOf, claud
 import { agentEnvOf, agentKeyNames, agentStoreKey, loginMethodsOf, type LoginMethod, type MethodCommands } from './loginmethods.ts';
 import { exhaustedUntil, tierModels, type TierModel } from './fallback.ts';
 import { openModel } from './openmodels.ts';
+import { displayName, learnNames } from './modelnames.ts';
 import { claudeOptions, codexOptions, type OptionDescriptor } from '../web/modeloptions.ts';
 import { kitDir } from './github.ts';
 import { AGENTS, agentSpec, learnedOptions, sessionModels, sessionOptions, type AcpSession, type AcpAgentSpec } from './acpagents.ts';
@@ -385,6 +386,7 @@ export function updateProvider(id: string, patch: Partial<Pick<Provider, 'name' 
   }
   if (patch.models) next.models = patch.models.map((m) => m.trim()).filter((m, j, a) => (m || next.kind === 'codex' || next.kind === 'antigravity' || next.kind === 'acp') && a.indexOf(m) === j);
   if (next.baseUrl !== list[i].baseUrl || next.key !== list[i].key || next.keyless !== list[i].keyless) providerShares.forget(id);
+  invalidateProviderStatus(id);
   list[i] = next;
   save(list);
   return withCustomKey(next);
@@ -419,6 +421,7 @@ export function agentKeyEnv(p: Provider, person: string | null | undefined): Rec
 
 export function removeProvider(id: string) {
   providerShares.forget(id);
+  invalidateProviderStatus(id);
   save(loadSaved().filter((p) => p.id !== id));
 }
 
@@ -1324,7 +1327,8 @@ export async function providerModels(p: Provider, person?: string | null): Promi
       const j = (await getJson(`${p.baseUrl}/v1/models`)) as { data?: { id: string }[] };
       ids.push(...(j.data ?? []).map((m) => m.id).filter((id) => !/embed/i.test(id)));
     } else if (p.kind === 'openrouter') {
-      const j = (await getJson('https://openrouter.ai/api/v1/models?supported_parameters=tools')) as { data?: { id: string }[] };
+      const j = (await getJson('https://openrouter.ai/api/v1/models?supported_parameters=tools')) as { data?: { id: string; name?: string }[] };
+      learnNames(j.data ?? []);
       ids.push(...(j.data ?? []).map((m) => m.id));
     }
   } catch {
@@ -1369,7 +1373,7 @@ export async function providerModels(p: Provider, person?: string | null): Promi
     const listed = codexListed.find((m) => m.id === resolved);
     const options = optionsOf(resolved);
     const acpLabel = p.kind === 'acp' ? credentialSources(p, person).flatMap((who) => acpModelsOf(p, who)).find((m) => m.id === resolved)?.label : undefined;
-    return { provider: p.id, id, ...(id === defaultId && id ? { isDefault: true } : {}), label: LABELS[resolved] ?? (p.kind === 'antigravity' ? agyLabel(resolved) : undefined) ?? acpLabel ?? listed?.label ?? (p.kind === 'openrouter' ? resolved : short(resolved)), ...(options?.length ? { options } : {}) };
+    return { provider: p.id, id, ...(id === defaultId && id ? { isDefault: true } : {}), label: LABELS[resolved] ?? (p.kind === 'antigravity' ? agyLabel(resolved) : undefined) ?? acpLabel ?? listed?.label ?? displayName(resolved) ?? (p.kind === 'openrouter' ? resolved : short(resolved)), ...(options?.length ? { options } : {}) };
   });
   // A Codex list that did not answer is kept for 30 s only (MODELS_EMPTY_MS): with the usual 5 minutes, one slow start of
   // Codex left every picker with only "Default model" for that long.
@@ -1410,7 +1414,7 @@ export const dropModels = (id: string) => {
 };
 
 export function refreshSignInModels(p: Provider, person?: string | null) {
-  statusInFlight.delete(`${p.id}\0${p.kind}\0${person ?? ''}`);
+  invalidateProviderStatus(p.id);
   modelCache.delete(scopedModelKey(p, person));
   agyCatalogs.delete(scopedModelKey(p, person));
   tierCache.delete(`${person ?? ''}\0${p.id}`);
@@ -1523,16 +1527,89 @@ export function signedInQuiet(p: Provider, person: string | null): boolean | nul
 
 /** Deduplicates concurrent live status checks for the same provider and person (e.g. several tasks hitting a limit at once). */
 const statusInFlight = new Map<string, Promise<ProviderStatus>>();
+/** Short TTL cache for live provider status checks (harmonized with Claude accounts: prevents spawning 20+ CLIs on every page open). */
+export const STATUS_CACHE_MS = 60_000;
+/** Keep last known usage windows briefly when a live probe succeeds (ready: true) but its optional usage sub-command times out. */
+export const USAGE_FALLBACK_MS = 15 * 60_000;
+const statusCache = new Map<string, { at: number; status: ProviderStatus }>();
+const lastGoodUsage = new Map<string, { at: number; usage: UsageWindow[] }>();
 
-/** Whether the provider can run now, in one line for the switch dialog. */
-export function providerStatus(p: Provider, person?: string | null): Promise<ProviderStatus> {
+/** Drop cached provider status (and in-flight dedup) after any mutation (sign-in, key, sharing, cap, edit, remove). */
+export function invalidateProviderStatus(id?: string): void {
+  if (!id) {
+    statusCache.clear();
+    statusInFlight.clear();
+    lastGoodUsage.clear();
+    return;
+  }
+  const prefix = `${id}\0`;
+  for (const k of statusCache.keys()) if (k.startsWith(prefix)) statusCache.delete(k);
+  for (const k of statusInFlight.keys()) if (k.startsWith(prefix)) statusInFlight.delete(k);
+  for (const k of lastGoodUsage.keys()) if (k.startsWith(prefix)) lastGoodUsage.delete(k);
+}
+
+/** Pure helper: fall back to recent non-expired usage windows when a live probe succeeded but returned no usage (e.g. CLI timeout). */
+export function fallbackUsage(
+  live: UsageWindow[] | undefined,
+  cached: { at: number; usage: UsageWindow[] } | undefined,
+  now = Date.now(),
+): UsageWindow[] | undefined {
+  if (live?.length) return live;
+  if (!cached || now - cached.at > USAGE_FALLBACK_MS) return live;
+  const fresh = cached.usage.filter((w) => w.resetsAt === null || w.resetsAt > now);
+  return fresh.length ? fresh : live;
+}
+
+/** Run async work with bounded concurrency so probing many providers does not starve short CLI timeouts. */
+export async function mapLimit<T, R>(items: readonly T[], limit: number, fn: (item: T, index: number) => Promise<R>): Promise<R[]> {
+  const out = new Array<R>(items.length);
+  let next = 0;
+  const workers = Array.from({ length: Math.min(Math.max(1, limit), items.length) }, async () => {
+    while (next < items.length) {
+      const i = next++;
+      out[i] = await fn(items[i]!, i);
+    }
+  });
+  await Promise.all(workers);
+  return out;
+}
+
+const CACHEABLE_KINDS: ReadonlySet<Kind> = new Set(['antigravity', 'codex', 'openrouter', 'acp']);
+
+/** Whether the provider can run now, in one line for the switch dialog. Pass `{ cached: true }` on UI read endpoints to reuse a recent ready result for `STATUS_CACHE_MS`. */
+export function providerStatus(p: Provider, person?: string | null, opts?: { cached?: boolean; refresh?: boolean }): Promise<ProviderStatus> {
   const key = `${p.id}\0${p.kind}\0${person ?? ''}`;
+  const refresh = opts?.refresh === true;
+  const useCache = opts?.cached === true && !refresh && CACHEABLE_KINDS.has(p.kind);
+  const cacheable = CACHEABLE_KINDS.has(p.kind);
+  if (useCache) {
+    const cached = statusCache.get(key);
+    if (cached && Date.now() - cached.at < STATUS_CACHE_MS) {
+      const cap = takesCap(p) ? getSettings(cached.status.sharedFrom ?? person).providerCaps?.[p.id] : cached.status.cap;
+      return Promise.resolve({ ...cached.status, ...(takesCap(p) ? { cap } : {}) });
+    }
+  }
   const pending = statusInFlight.get(key);
-  if (pending) return pending;
-  const run = computeProviderStatus(p, person).then((status) => {
-    if (!takesCap(p)) return status;
-    const cap = getSettings(status.sharedFrom ?? person).providerCaps?.[p.id];
-    return { ...status, cap, checkedAt: Date.now() };
+  if (pending && !refresh) return pending;
+  const run = computeProviderStatus(p, person).then((raw) => {
+    const now = Date.now();
+    const usageKey = `${p.id}\0${raw.limitOn ?? raw.sharedFrom ?? person ?? ''}`;
+    let status = raw;
+    if (raw.ready) {
+      if (raw.usage?.length) {
+        lastGoodUsage.set(usageKey, { at: now, usage: raw.usage });
+      } else if (cacheable) {
+        const kept = fallbackUsage(raw.usage, lastGoodUsage.get(usageKey), now);
+        if (kept?.length) status = { ...raw, usage: kept };
+      }
+    }
+    const finalStatus = takesCap(p)
+      ? { ...status, cap: getSettings(status.sharedFrom ?? person).providerCaps?.[p.id], checkedAt: now }
+      : status;
+    // Only cache ready results: a transient failure or sign-out must allow immediate retry and sign-in polling.
+    if (cacheable && finalStatus.ready) statusCache.set(key, { at: now, status: finalStatus });
+    else statusCache.delete(key);
+    return finalStatus;
   }).finally(() => {
     if (statusInFlight.get(key) === run) statusInFlight.delete(key);
   });
@@ -1686,7 +1763,9 @@ async function computeProviderStatus(p: Provider, person?: string | null): Promi
   }
 }
 
-export const label = (p: Provider, model: string) => `${LABELS[model] ?? (model ? short(model) : 'Default model')}${p.kind === 'claude' ? '' : ` · ${p.name}`}`;
+/** A model's name alone: "Opus 5.5", "Kimi K3.1 Pro" (OpenRouter's own name, modelnames.ts), else the id's short form. */
+export const modelName = (model: string) => LABELS[model] ?? displayName(model) ?? (model ? short(model) : 'Default model');
+export const label = (p: Provider, model: string) => `${modelName(model)}${p.kind === 'claude' ? '' : ` · ${p.name}`}`;
 
 // ---- The add-provider wizard's list (web/ProviderWizard.tsx) ----
 

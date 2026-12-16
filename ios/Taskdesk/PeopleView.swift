@@ -126,7 +126,7 @@ struct PeopleView: View {
                         }
                     }
                 } else if error == nil {
-                    SkeletonRows(count: 3)
+                    SkeletonRows(count: 3, leading: .circle, trailing: .badge)
                 }
             }
         }
@@ -138,7 +138,6 @@ struct PeopleView: View {
                     adding.toggle()
                     nameFocused = adding
                 }
-                .buttonStyle(InkButtonStyle(small: true))
                 .disabled(data?.status.installed != true)
             }
         }

@@ -595,8 +595,8 @@
   "Check and use": "Prüfen und verwenden",
   "Check and save": "Prüfen und speichern",
   "Fixes punctuation and spoken corrections with a fast model. Only text, never audio.": "Korrigiert Satzzeichen und gesprochene Korrekturen mit einem schnellen Modell. Nur Text, nie die Aufnahme.",
-  "{model} (Recommended)": "{model} (Empfohlen)",
-  "Recommended: a cheap, fast model of your main AI provider.": "Empfohlen: ein günstiges, schnelles Modell deines KI-Hauptanbieters.",
+  "Automatic: a cheap, fast model of your main AI provider, and the next of your subscriptions when it runs out.": "Automatisch: ein günstiges, schnelles Modell deines KI-Hauptanbieters und das nächste deiner Abos, wenn es aufgebraucht ist.",
+  "Automatic · {model}": "Automatisch · {model}",
   "Search languages": "Sprachen suchen",
   "Suggested": "Vorschläge",
   "Add a language": "Sprache hinzufügen",
@@ -652,7 +652,12 @@
   "Save key": "Schlüssel speichern",
   "{name}: sign in with {with}": "{name}: mit {with} anmelden",
   "{name}: sign in": "{name}: anmelden",
-  "Models shown first in the model picker (space-separated)": "Modelle, die die Modellauswahl zuerst zeigt (durch Leerzeichen getrennt)",
+  "Models shown first in the model picker": "Modelle, die die Modellauswahl zuerst zeigt",
+  "No pinned models yet. Pick models below to show them first.": "Noch keine angepinnten Modelle. Wähl unten Modelle aus, die zuerst angezeigt werden.",
+  "Search models or type an ID…": "Modelle suchen oder ID eingeben…",
+  "Add “{id}”": "„{id}“ hinzufügen",
+  "No matching models.": "Keine passenden Modelle.",
+  "Type a model ID above to add one.": "Gib oben eine Modell-ID ein, um eins hinzuzufügen.",
   "{name} is ready.": "{name} ist bereit.",
   "Run this command on the server to install it:": "Führe diesen Befehl auf dem Server aus, um es zu installieren:",
   "Start sign-in": "Anmeldung starten",
@@ -705,5 +710,6 @@
   "Add an Antigravity account": "Antigravity-Konto hinzufügen",
   "Limited · {reset}": "Limitiert · {reset}",
   "At its cap · {reset}": "An der Grenze · {reset}",
-  "At its cap": "An der Grenze"
+  "At its cap": "An der Grenze",
+  "New chats use {name}.": "Neue Chats nutzen {name}."
 }

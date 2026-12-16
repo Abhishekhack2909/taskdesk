@@ -484,6 +484,13 @@ final class Store: ObservableObject {
         return me?.admin == true
     }
 
+    /// May I archive / send back to Bots (and undo that)? Owner, or on a shared server a Bot's manager or team.
+    func canArchive(_ t: TaskItem?) -> Bool {
+        if canOwn(t) { return true }
+        guard let t, let p = me?.person, let b = t.bot, t.channel == nil else { return false }
+        return b.manager == p || (b.team?.contains(p) ?? false)
+    }
+
     /// The app came to the front (TaskdeskApp: only after the background, never after a mere `.inactive` such as
     /// Control Center or Face ID). `quick`: it was in the background only a few seconds (`quickReturn`): the
     /// connections and who the phone is are still good, so only the list poll starts again.
@@ -714,6 +721,21 @@ final class Store: ObservableObject {
         return await attempt { try await api.projects() }
     }
 
+    /// The list's filter menu: one list ("list") or by projects ("folders"), the person's own setting on the server (the
+    /// computer's sidebar sorts the same way). Shown at once; back as it was when the server refuses.
+    func setListSort(_ sort: String) async {
+        guard let api, var info = projects, info.sort != sort else { return }
+        let was = info
+        info.sort = sort
+        withAnimation(.snappy) { projects = info }
+        do {
+            if let saved = try await api.setListSort(sort) { projectsAt = Date(); if saved != projects { projects = saved } }
+        } catch {
+            withAnimation(.snappy) { projects = was }
+            show(tr("Could not change how the list sorts."))
+        }
+    }
+
     /// The person pulled the list: the projects come along now, not after their 20 s.
     func projectsDue() { projectsAt = nil }
 
@@ -797,6 +819,7 @@ final class Store: ObservableObject {
         var workflows: [TaskItem]?
         var reminders: [TaskItem]?
         var archived: [TaskItem]?
+        var rolledUp: [TaskItem]?
         var pinnedTasks: [TaskItem]?
         var todos: [TodoRow]?
         var doneTodos: [TodoRow]?
@@ -846,12 +869,13 @@ final class Store: ObservableObject {
     }
 
     /// Whose pins the list shows: the person ("" in single-user mode, as the server keys them).
+    private var rolledUp: [TaskItem] { memo(\.rolledUp) { ChatHistory.rollUp(tasks) } }
     var pinWho: String { me?.person ?? "" }
     /// The viewer's Pinned group (web/pins.ts): on top of every view but Archive, out of the lists below it.
-    var pinnedTasks: [TaskItem] { memo(\.pinnedTasks) { Pins.group(tasks.filter { shown($0) }, pinWho) } }
+    var pinnedTasks: [TaskItem] { memo(\.pinnedTasks) { Pins.group(rolledUp.filter { shown($0) }, pinWho) } }
     func isPinned(_ t: TaskItem) -> Bool { Pins.isPinned(t, pinWho) }
     /// Handovers offered to me (web/takeover.ts withOffers): on top of every view but Archive, above the pins.
-    var offeredTasks: [TaskItem] { tasks.filter { $0.offered(to: me?.person) && shown($0) } }
+    var offeredTasks: [TaskItem] { rolledUp.filter { $0.offered(to: me?.person) && shown($0) } }
     func isOffered(_ t: TaskItem) -> Bool { t.offered(to: me?.person) }
     /// Pin or unpin a task for me (anyone who can read it may; it changes only my own pin).
     func setPin(_ t: TaskItem, _ on: Bool) async {
@@ -869,7 +893,7 @@ final class Store: ObservableObject {
         _ = await run(t.id, "seen", body: ["unread": unread], patch: patch)
     }
 
-    private func inView(_ v: Section4) -> [TaskItem] { tasks.filter { $0.view == v && shown($0) } }
+    private func inView(_ v: Section4) -> [TaskItem] { rolledUp.filter { $0.view == v && shown($0) } }
 
     /// The Mine / Everyone filter. Mine keeps my tasks; a teammate's Bot shows there only in Needs you, when it asks me.
     func shown(_ t: TaskItem) -> Bool {

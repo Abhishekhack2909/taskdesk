@@ -73,7 +73,7 @@ import { archiveKey, botAway, fixedBotListed, needsYou, needsYouShown, quietAway
 import { LinkPicker, taskLinks } from "./LinkPicker.tsx";
 import { TerminalPane } from "./TerminalLazy.tsx";
 import type { TermSpec } from "./Terminal.tsx";
-import { ChangesView, FilesView, dropFiles, openFilesOf, openInFiles, useOpenFiles } from "./SidePane.tsx";
+import { ChangesView, FilesView, dropFiles, focusChangeFile, openFilesOf, openInFiles, useOpenFiles } from "./SidePane.tsx";
 import { LocalBrowserList } from "./LocalBrowserList.tsx";
 import { localBrowserKind, localBrowserName, localBrowserTabName, mergeSeen, pageToOpen } from "./localbrowser.ts";
 import { OPEN_FILE_EVENT, chatPath, type OpenFileDetail } from "./filetree.ts";
@@ -151,7 +151,9 @@ import { WORK_EVENT, type WorkEvent, type WorkTab } from "./WorkList.tsx";
 import { BotSettings, BotsBoard, BotTiles, companiesOf, unitsOf, TEMPLATES, type BotTemplate } from "./Bots.tsx";
 import { archivedBots, botsBehind } from "./botlist.ts";
 import type { BuildExtra } from "./HireBot.tsx";
-import { Badge, Button, CloseX, Dot, Empty, IconButton, Notice, Segmented, SkeletonRows, Kbd } from "./ui.tsx";
+import { Badge, Button, CloseX, Count, Dot, Empty, IconButton, Notice, Segmented, Select, SetRowsSkeleton, SidebarRow, Kbd } from "./ui.tsx";
+import { ChatSkeleton, SidebarDrawersSkeleton, SidebarTasksSkeleton } from "./skeletons.tsx";
+import { CHAT_STEPS, chatStepsMode, chatStepsOf, type ChatSteps } from "./turnfold.ts";
 import { Input } from "./components/ui/input.tsx";
 import { FolderHead, MAX_FOLDER_DEPTH } from "./BotFolders.tsx";
 import { builderPrompt } from "./botdir.ts";
@@ -220,15 +222,15 @@ import { desktopReporter, deviceId, deviceRows, type SeenDevice } from "./device
 import { clientOs, computerLabel, computerName } from "./device.ts";
 import { isTyping, inOverlay } from "./typing.ts";
 import { badgeClass } from "./ui/classes.ts";
-import { lazyPage } from "./lazypage.tsx";
+import { lazyPage, PageSkeleton } from "./lazypage.tsx";
 import { inDemo, LEAVE_DEMO_EVENT, OPEN_TASK_EVENT } from "./demolink.ts";
 
 // Opened on demand (web/lazypage.tsx): not part of the start bundle.
 const DesignGallery = lazyPage(() => import("./DesignGallery.tsx").then((m) => m.DesignGallery));
 const VoicePage = lazyPage(() => import("./VoiceSettings.tsx").then((m) => m.VoicePage));
 const Onboarding = lazyPage(() => import("./Onboarding.tsx").then((m) => m.Onboarding));
-const ModelsPage = lazyPage(() => import("./ModelsPage.tsx").then((m) => m.ModelsPage));
-const UsagePage = lazyPage(() => import("./Usage.tsx").then((m) => m.UsagePage));
+const ModelsPage = lazyPage(() => import("./ModelsPage.tsx").then((m) => m.ModelsPage), <PageSkeleton kind="models" />);
+const UsagePage = lazyPage(() => import("./Usage.tsx").then((m) => m.UsagePage), <PageSkeleton kind="usage" />);
 const PairPhone = lazyPage(() => import("./PairPhone.tsx").then((m) => m.PairPhone));
 const EnvironmentsPage = lazyPage(() => import("./Environments.tsx").then((m) => m.EnvironmentsPage));
 const PasswordsPage = lazyPage(() => import("./Passwords.tsx").then((m) => m.PasswordsPage));
@@ -242,7 +244,7 @@ const AgentBrowserPage = lazyPage(() => import("./AgentBrowser.tsx").then((m) =>
 const BrowserSitesPage = lazyPage(() => import("./AgentBrowser.tsx").then((m) => m.BrowserSitesPage));
 const HomeIpPage = lazyPage(() => import("./AgentBrowser.tsx").then((m) => m.HomeIpPage));
 const SignOutSitesPage = lazyPage(() => import("./AgentBrowser.tsx").then((m) => m.SignOutSitesPage));
-const HireBot = lazyPage(() => import("./HireBot.tsx").then((m) => m.HireBot));
+const HireBot = lazyPage(() => import("./HireBot.tsx").then((m) => m.HireBot), <PageSkeleton kind="hire" />);
 
 /** The service says my settings changed (a `settings` message over the WebSocket): read them again. */
 const SETTINGS_EVENT = "taskdesk:settings";
@@ -447,10 +449,12 @@ export function App() {
   }, []);
   // ?task=<id>: open on that task.
   const openedTaskUrl = useRef(false);
+  const openOnSelect = useRef<string | null>(null);
   const [selected, setSelected] = useState<string | null>(() => {
     const q = new URLSearchParams(location.search).get("task");
     if (q) {
       openedTaskUrl.current = true;
+      if (new URLSearchParams(location.search).get("reply") === "1") openOnSelect.current = q;
       history.replaceState(null, "", location.pathname + location.hash);
       return q;
     }
@@ -519,7 +523,7 @@ export function App() {
         const ahead = q.ahead.has(next);
         q.ahead.delete(next);
         const tail = ahead && next !== selectedRef.current;
-        api.eventsTail(next, tail ? CHAT_TAIL : CHAT_PAGE)
+        api.eventsTail(next, tail ? CHAT_TAIL : CHAT_PAGE, { folded: stepsModeRef.current === "fold" })
           .then(({ events: evs, older, version, from }) => {
             if (tail && older > 0) partialRef.current.add(next);
             else partialRef.current.delete(next);
@@ -594,7 +598,7 @@ export function App() {
     if (!o?.from) return Promise.resolve();
     const from = o.from;
     const atRequest = storedChat(id);
-    const p = api.eventsBefore(id, from, CHAT_PAGE)
+    const p = api.eventsBefore(id, from, CHAT_PAGE, { folded: stepsModeRef.current === "fold" })
       .then((page) => {
         if (olderOf(id)?.from !== from) return;
         const live = versionsRef.current.get(id);
@@ -631,6 +635,7 @@ export function App() {
   }, [creating]);
   // A late failure or Undo must not write over the next task's draft.
   const [waiting, setWaiting] = useState(readWaiting);
+  const [newVoiceOutbox, setNewVoiceOutbox] = useState<NewTask[]>([]);
   useEffect(() => saveWaiting(waiting), [waiting]);
   // A start whose answer got lost but that did start shows in the list: its draft waits no more (#2973).
   useEffect(() => setWaiting((list) => notStarted(list, (id) => serverTasks.some((t) => t.id === id))), [serverTasks]);
@@ -906,6 +911,8 @@ export function App() {
   // Side products as modules (features.ts, Settings › Optional features): off until in use, or as the person set them.
   const [featureSet, setFeatureSet] = useState<FeatureSettings>({});
   const [featuresLoaded, setFeaturesLoaded] = useState(false);
+  // "Steps in the chat" (web/turnfold.ts): the person's own choice (null: by the Developer switch).
+  const [chatStepsSet, setChatStepsSet] = useState<ChatSteps | null>(null);
   // A task of the person ran in a git folder (settings `gitSeen`): Developer shows by itself.
   const [gitSeen, setGitSeen] = useState(false);
   const [pwCount, setPwCount] = useState(0);
@@ -930,6 +937,18 @@ export function App() {
   const passwordsOn = server && featOn("passwords");
   // Developer (features.ts): folders, branches, the terminal, changes, places and model details. Off for everyday use.
   const devOn = featOn("developer");
+  const stepsMode = chatStepsMode(chatStepsSet, featureSet.developer);
+  const stepsModeRef = useRef<ChatSteps>(stepsMode);
+  stepsModeRef.current = stepsMode;
+  const setChatSteps = (m: ChatSteps) => {
+    const was = chatStepsSet;
+    setChatStepsSet(m);
+    stepsModeRef.current = m;
+    if (m === "all" && selectedRef.current && (storedChat(selectedRef.current) ?? []).some((e) => e.kind === "fold")) {
+      loadEvents(selectedRef.current, true, true);
+    }
+    api.saveSettings({ chatSteps: m }).catch((e: Error) => (setChatStepsSet(was), flash(e.message)));
+  };
   useEffect(() => {
     document.documentElement.dataset.dev = devOn ? "1" : "0";
   }, [devOn]);
@@ -1138,6 +1157,7 @@ export function App() {
         setNamesInAppLang(!!s.namesInAppLanguage);
         setFeatureSet(s.features ?? {});
         setFeaturesLoaded(true);
+        setChatStepsSet(chatStepsOf(s.chatSteps));
         setGitSeen(s.gitSeen === true);
         setFullContext(s.fullContext === true);
         setBringToFront(s.bringToFront === true);
@@ -1461,7 +1481,6 @@ export function App() {
     return () => window.removeEventListener("keydown", key);
   }, [composing, selected, openComposer]);
   // A task just started from New task or a newly opened side chat opens with the reply box open and focused.
-  const openOnSelect = useRef<string | null>(null);
   useEffect(() => {
     if (selected && openOnSelect.current === selected) {
       openOnSelect.current = null;
@@ -1958,7 +1977,7 @@ export function App() {
   }, [flash]);
   // New task: it shows, opens and has its message at once; the service makes it in the background (instant UI).
   const startTask = useCallback(
-    ({ task: t, text, create, voice, project, folder, files }: NewTask) => {
+    ({ task: t, text, create, voice, project, projectId, folder, files }: NewTask) => {
       setCreating(false);
       if (!hasChat(t.id)) storeChat(t.id, []);
       setTab("working");
@@ -1993,6 +2012,11 @@ export function App() {
           // Failed: the task goes, the draft comes back in the composer with the error (no "Not sent" bubble left behind).
           if (e instanceof KeptUnsent) {
             forgetUnsent(t.id);
+            if (voice) {
+              setNewVoiceOutbox((l) => [...l, { task: t, text, create, voice, project, projectId, folder, files }]);
+              setCreating(true);
+              return;
+            }
             return bringBack(e.message, folder, t.id);
           }
           // Refused, but a start of the same id went through before (Start again after a lost answer, with other
@@ -3582,14 +3606,18 @@ export function App() {
   }, [notifyOn]);
   useEffect(
     () =>
-      onWebPushOpen((taskId, url) => {
+      onWebPushOpen((taskId, url, reply) => {
         window.focus();
         if (taskId) {
+          if (reply) {
+            if (selected === taskId) openComposer();
+            else openOnSelect.current = taskId;
+          }
           if (tasksRef.current.some((t) => t.id === taskId)) openNeedsYou.current(taskId);
           else setSelected(taskId);
         } else if (url?.includes("#")) location.hash = url.slice(url.indexOf("#"));
       }),
-    [],
+    [selected, openComposer],
   );
   useEffect(() => {
     if (selected && !inElectron) void clearShown(selected).catch(() => {});
@@ -4002,7 +4030,7 @@ export function App() {
         archiveRow(t);
         return;
       }
-      if (denied(t, "archive")) return;
+      if (denied(t, "schedule")) return;
       const jobs = t.workflow?.jobs ?? [];
       if (jobs.length) {
         setTasks((live) => live.map((x) => (x.id === t.id ? { ...x, workflow: null } : x)));
@@ -6150,6 +6178,14 @@ export function App() {
         hint: liveLine(a, tr, (ms) => new Date(ms).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })),
         run: () => void endLive(a).then(() => flash(tr("Ended."))).catch((e) => flash((e as Error).message)),
       })),
+      // "Steps in the chat" (Settings › App): one command per mode, the one in effect marked.
+      ...CHAT_STEPS.map((c) => ({
+        id: `chat-steps-${c.id}`,
+        label: tr("Steps in the chat: {mode}", { mode: tr(c.label) }),
+        group: "Taskdesk",
+        hint: c.id === stepsMode ? tr("On") : undefined,
+        run: () => setChatSteps(c.id),
+      })),
     ];
     // Groups stay English above (they order the list); the palette shows them in the person's language.
     return c.filter((x) => x.when !== false).map((x) => ({ ...x, group: tr(x.group) }));
@@ -6241,6 +6277,7 @@ export function App() {
     phone,
     lang,
     changeLanguage,
+    stepsMode,
   ]);
   const runCmd = useCallback(
     (id: string) => {
@@ -7112,6 +7149,11 @@ export function App() {
               <SetSwitch label={tr("Show Bots")} tip={tr("Bots: chats with a schedule that wake up on their own; off hides them for you, your Bots keep waking up")} on={showBots} onChange={toggleShowBots} />
               {mp && <SetSwitch label={tr("Only my chats")} keys="⇧O" tip={tr("Hides the Mine / Everyone switch; your own setting")} on={onlyMine} onChange={toggleOnlyMine} />}
             </SetGroup>
+            <SetGroup title={tr("In the chat")}>
+              <SetRow label={tr("Steps in the chat")} tip={tr("How much of the agent's work the chat shows: a finished turn as one line, every step, or only messages and cards")}>
+                <Select ariaLabel={tr("Steps in the chat")} value={stepsMode} onChange={(v) => setChatSteps(v as ChatSteps)} options={CHAT_STEPS.map((c) => ({ value: c.id, label: tr(c.label) }))} />
+              </SetRow>
+            </SetGroup>
             <SetGroup title={tr("Needs you")}>
               <SetSwitch label={tr("Sort by urgency")} tip={tr("Quietly puts the most important chats in Needs you at the top")} on={smartOrder} onChange={(on: boolean) => { record(tr(on ? "{name} on" : "{name} off", { name: tr("Sort by urgency") }), () => (setSmartOrder(!on), api.saveSettings({ smartOrder: !on }))); setSmartOrder(on); void api.saveSettings({ smartOrder: on }); }} />
               <SetSwitch label={tr("Open the next chat after a decision")} tip={tr("After Archive, a merge or a reminder the chat in Needs you that waits longest opens at once; a chat that goes on stays open; this device")} on={autoNext} onChange={toggleAutoNext} />
@@ -7228,7 +7270,7 @@ export function App() {
                 </Button>
               </SetTitle>
               <SetGroup>
-                {bugRows === null && <SkeletonRows rows={3} label={tr("Loading…")} className="set-skel" />}
+                {bugRows === null && <SetRowsSkeleton rows={3} label={tr("Loading…")} meta={false} trailing="value" />}
                 {bugRows?.length === 0 && <SetRow label={tr("None yet")} />}
                 {bugRows?.map((r) => (
                   <SetRow key={r.id} label={`${r.kind === "idea" ? tr("Idea") : "Bug"} · ${new Date(r.at).toLocaleString(uiLocale())}`} tip={r.text || r.summary || undefined}>
@@ -7251,7 +7293,7 @@ export function App() {
             {updateSettings}
             {care === null && (
               <SetGroup title={tr("Automatic repairs")}>
-                <SkeletonRows rows={3} label={tr("Loading…")} className="set-skel" />
+                <SetRowsSkeleton rows={3} label={tr("Loading…")} trailing="switch" />
               </SetGroup>
             )}
             {care && (
@@ -7564,6 +7606,7 @@ export function App() {
   };
   const chatEl = task ? (
     <Chat
+      stepsMode={stepsMode}
       key={task.id}
       task={task}
       setupSession={setupTaskOpen}
@@ -7606,11 +7649,13 @@ export function App() {
       }
       }
       onShell={() => openShell()}
+      onOpenChanges={!task.incognito && !denied(task, "terminal") ? () => openTool(instanceOf(task.id, "changes")) : undefined}
       shellInPanel={devOn}
       onExport={() => void exportMarkdown(task)}
       onTogglePanel={togglePanel}
       sidePanelOpen={!!panelOpen}
       onToggleSidePanel={toggleSidePanel}
+      onOpenDiff={devOn && !task.incognito && !denied(task, "terminal") ? (filePath) => { focusChangeFile(task.id, filePath); openTool(instanceOf(task.id, "changes")); } : undefined}
       closedPreview={closedPreview}
       onReopenPreview={togglePreview}
       onServerBrowser={server ? () => setBrowserOpen({ url: task && isMine(task) ? openBrowserAsk(task, events) : undefined }) : undefined}
@@ -7624,6 +7669,7 @@ export function App() {
           : undefined
       }
       onSwitchAccount={() => setAccounts(true)}
+      onMoveTask={placesShown && !task.incognito && !(!isMine(task) && denied(task, "place")) ? () => setPlacesOpen(true) : undefined}
       top={(() => {
         const b = task.bot || task.channel ? bots.find((x) => x.id === task.id) : undefined;
         const activeSched = !task.bot && !task.channel ? (task.workflow?.jobs ?? []).filter((j) => !j.paused) : [];
@@ -7696,6 +7742,7 @@ export function App() {
   // person works in it (chatowner.ts). Mounted only while the tab shows.
   const sideChatEl = sideChat && mainTask ? (
     <Chat
+      stepsMode={stepsMode}
       key={sideChat.id}
       embedded
       task={sideChat}
@@ -7724,6 +7771,7 @@ export function App() {
       onPick={(r, askId, note) => pick(r, askId, note, sideChat)}
       onRemind={(until, from) => void setReminder(until, from, sideChat)}
       onRemindCustom={() => flash(tr("Pick a time in the main chat (H) or on the card's remind options."))}
+      onOpenChanges={!mainTask.incognito && !denied(mainTask, "terminal") ? () => openTool(instanceOf(mainTask.id, "changes")) : undefined}
       onNextMany={(idx, note) => void pickNextMany(idx, note, sideChat)}
       onExplain={(cardId, index, text) => {
         void api.explain(sideChat.id, cardId, index, text).catch((e: Error) => flash(tr("Not sent: {error}", { error: e.message })));
@@ -7738,6 +7786,7 @@ export function App() {
       onExport={() => void exportMarkdown(sideChat)}
       onTogglePanel={togglePanel}
       onSwitchAccount={() => setAccounts(true)}
+      onMoveTask={placesShown && !sideChat.incognito && !(!isMine(sideChat) && denied(sideChat, "place")) ? () => setPlacesOpen(true) : undefined}
       onOpenTask={openLinkedTask}
     />
   ) : null;
@@ -8339,19 +8388,19 @@ export function App() {
           />
         )}
         <div className={`side-actions${phone ? "" : " compact"}`}>
-          <button
-            type="button"
-            className={`side-item ${creating ? "sel" : ""}`}
-            onClick={() => setCreating(true)}
-            data-tip={`${tr("New chat")} · C`}
-            aria-label={tr("New chat")}
-            data-hint="new"
-            aria-keyshortcuts={ariaKeys("C")}
-          >
-            <I.plus />
-            <span>{tr("New chat")}</span>
-            <Kbd hint>C</Kbd>
-          </button>
+          {!phone && (
+            <Button
+              variant="primary"
+              size="sm"
+              className={`side-new${creating ? " sel" : ""}`}
+              icon={<I.plus />}
+              onClick={() => setCreating(true)}
+              tip={`${tr("New chat")} · C`}
+              aria-label={tr("New chat")}
+              data-hint="new"
+              aria-keyshortcuts={ariaKeys("C")}
+            />
+          )}
           {/* A click anywhere on the row (the icon, the key) puts the cursor in the field, as the old <label> did. */}
           <div className={`side-item search ${query ? "on" : ""}`} onMouseDown={(e) => e.target === e.currentTarget || !(e.target as Element).closest("button, input") ? (e.preventDefault(), searchRef.current?.focus()) : undefined}>
             <I.search />
@@ -8367,8 +8416,8 @@ export function App() {
             />
             {query ? (
               <IconButton
-                size="xs"
-                className="search-clear"
+                size="sm"
+                className="close-x search-clear"
                 label={tr("Clear search")}
                 tip={tr("Clear search · esc")}
                 onClick={() => {
@@ -8390,37 +8439,47 @@ export function App() {
             const row: SideRow = t.id === "workflows" ? "scheduled" : "later";
             if (!phone && !sideShown(row)) return null;
             const Icon = I[t.icon];
+            const needs = t.id === "workflows" ? rows.filter((r) => needsYouShown(r)).length : 0;
             return (
-              <div className="side-row" key={t.id}>
-              <button
-                type="button"
-                className={`side-item ${(phone ? tab === t.id : route.page === VIEW_PAGE[t.id]) && !creating ? "sel" : ""}`}
+              <SidebarRow
+                key={t.id}
+                icon={<Icon />}
+                selected={(phone ? tab === t.id : route.page === VIEW_PAGE[t.id]) && !creating}
                 onClick={() => {
                   setCreating(false);
                   switchTab(t.id);
                 }}
-                data-tip={`${tr(TAB_NAME[t.id])} · G ${t.key} · ⌘${i + 1}`}
+                tip={`${tr(TAB_NAME[t.id])} · G ${t.key} · ⌘${i + 1}`}
+                kbd={`G ${t.key}`}
+                trailing={
+                  rows.length > 0 && (
+                    <>
+                      <Count>{rows.length}</Count>
+                      {needs > 0 && (
+                        <Count tone="strong" tip={tr("Scheduled chats that need you")}>
+                          {needs}
+                        </Count>
+                      )}
+                    </>
+                  )
+                }
               >
-                <Icon />
-                <span>{tr(TAB_NAME[t.id])}</span>
-                {rows.length > 0 && (
-                  <span className="count">{rows.length}</span>
-                )}
-                {t.id === "workflows" && rows.some((r) => needsYouShown(r)) && (
-                  <span className="count strong" title={tr("Scheduled chats that need you")}>
-                    {rows.filter((r) => needsYouShown(r)).length}
-                  </span>
-                )}
-              </button>
-              </div>
+                {tr(TAB_NAME[t.id])}
+              </SidebarRow>
             );
           })}
-          {inboxOn && <div className="side-row"><button type="button" className={`side-item${inboxPage && !creating ? " sel" : ""}`} onClick={showInbox} data-tip={tr("Inbox: mail and chats · G M")}>
-            <I.tray />
-            <span>{tr("Inbox")}</span>
-            {!!inbox && inboxNeeds(inbox.threads, now) > 0 && <span className="count strong">{inboxNeeds(inbox.threads, now)}</span>}
-          </button>
-          </div>}
+          {inboxOn && (
+            <SidebarRow
+              icon={<I.tray />}
+              selected={inboxPage && !creating}
+              onClick={showInbox}
+              tip={tr("Inbox: mail and chats · G M")}
+              kbd="G M"
+              trailing={!!inbox && inboxNeeds(inbox.threads, now) > 0 && <Count tone="strong">{inboxNeeds(inbox.threads, now)}</Count>}
+            >
+              {tr("Inbox")}
+            </SidebarRow>
+          )}
           {(phone || sideShown("todos")) && <YourTodos
             {...todoProps}
             mode={phone && phoneTab === "todos" ? "list" : "side"}
@@ -8506,7 +8565,7 @@ export function App() {
               unread={isUnread(t, pinWho())}
               pinned={isPinned(t, pinWho())}
               archived={t.bot ? isEndedBot(t) : t.status === "archived"}
-              can={{ rename: canDo(t, "rename"), archive: canDo(t, (t.bot ? isEndedBot(t) : t.status === "archived") ? "unarchive" : "archive"), delete: canDo(t, "delete") }}
+              can={{ rename: canDo(t, "rename"), archive: t.bot && botsMode && !isEndedBot(t) ? canDo(t, "schedule") : canDo(t, (t.bot ? isEndedBot(t) : t.status === "archived") ? "unarchive" : "archive"), delete: canDo(t, "delete") }}
               onUnread={() => {
                 const un = !isUnread(t, pinWho());
                 keepUnreadRef.current = un ? t.id : null;
@@ -8585,13 +8644,7 @@ export function App() {
         )}
         <div className="side-list" ref={sideListRef} onScroll={checkListCut}>
           {!loaded ? (
-            <div className="skeleton-rows" role="status" aria-label={tr("Loading")} aria-busy="true">
-              <div />
-              <div />
-              <div />
-              <div />
-              <div />
-            </div>
+            <SidebarTasksSkeleton rows={6} label={tr("Loading")} />
           ) : botsMode && !query.trim() ? (
             activeBotTasks.length + fixedBotTasks.length === 0 ? (
               <Empty className="side-empty">
@@ -8853,13 +8906,7 @@ export function App() {
             })}
           </nav>
         )}
-        {!loaded && (botsMode || !phone) && (
-          <div className="side-drawers skeleton-drawers" aria-hidden="true">
-            <div className="skeleton-drawer" />
-            {!botsMode && <div className="skeleton-drawer" />}
-            {!botsMode && <div className="skeleton-drawer" />}
-          </div>
-        )}
+        {!loaded && (botsMode || !phone) && <SidebarDrawersSkeleton botsMode={botsMode} />}
         {loaded && !query.trim() && (botsMode || !phone) && (() => {
           const nonBotArchived = byTab.archived.filter((t) => !t.bot);
           const groups: { id: string; label: string; rows: Task[]; keys?: string; more?: boolean; count?: number; thin?: boolean }[] = botsMode
@@ -8877,22 +8924,22 @@ export function App() {
                 const open = drawers.includes(g.id);
                 return (
                   <div key={g.id} className={`side-drawer${open ? " open" : ""}`}>
-                    {/* design-lint: allow a sidebar folder/drawer head toggle, styled like the sidebar rows (css/sidebar-sections.css) */}
-                    <button
-                      type="button"
-                      className="side-drawer-head"
-                      aria-expanded={open}
+                    <SidebarRow
+                      size="sm"
+                      open={open}
                       onClick={() => toggleDrawer(g.id)}
-                      data-tip={g.keys ? `${tr(g.label)} · ${g.keys}` : tr(g.label)}
+                      tip={g.keys ? `${tr(g.label)} · ${g.keys}` : tr(g.label)}
+                      kbd={g.keys}
+                      trailing={
+                        g.thin ? (
+                          <span className="side-drawer-n">{g.count ?? g.rows.length}</span>
+                        ) : (
+                          g.rows.length > 0 && <span className="side-drawer-n">{g.rows.length}</span>
+                        )
+                      }
                     >
-                      <span className="side-drawer-chev"><I.chevron /></span>
-                      <span className="side-drawer-label">{tr(g.label)}</span>
-                      {g.thin ? (
-                        <span className="side-drawer-n">{g.count ?? g.rows.length}</span>
-                      ) : (
-                        g.rows.length > 0 && <span className="side-drawer-n">{g.rows.length}</span>
-                      )}
-                    </button>
+                      {tr(g.label)}
+                    </SidebarRow>
                     <div className="side-drawer-body" aria-hidden={!open}>
                       <div className="side-drawer-inner">
                         <div className="side-drawer-list">
@@ -9068,11 +9115,14 @@ export function App() {
           <NewSession
             onCancel={() => setCreating(false)}
             waiting={waiting}
+            voiceOutbox={newVoiceOutbox}
+            discardVoice={(id) => setNewVoiceOutbox((l) => l.filter((n) => n.task.id !== id))}
             onTake={takeDraft}
             developer={devOn}
             projects={sidebarSort.projects}
             initialProject={newTaskProject}
             onStart={(n) => {
+              if (n.voice) setNewVoiceOutbox((l) => l.filter((item) => item.task.id !== n.task.id));
               const project = n.project;
               void startTask(n).then(() => {
                 if (!project || n.projectId) return;
@@ -9126,7 +9176,7 @@ export function App() {
                 </Button>
               </header>
             )}
-            {!loaded ? <SkeletonRows rows={4} label={tr("Loading…")} className="center-skeleton" /> : <>
+            {!loaded ? <ChatSkeleton centered label={tr("Loading…")} /> : <>
             <h2>{tr(EMPTY[listTab][0])}</h2>
             <p className="muted">{tr(EMPTY[tab][1])}</p>
             {(tab === "input" || tab === "working") && (

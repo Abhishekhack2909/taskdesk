@@ -7,6 +7,7 @@ import android.os.Build
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.lifecycle.lifecycleScope
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -195,6 +196,7 @@ class MainActivity : ComponentActivity() {
                 val updating by store.updating.collectAsState()
                 val accounts by store.accounts.collectAsState()
                 val providers by store.providers.collectAsState()
+                val inUse by store.inUse.collectAsState()
                 val favorites by store.favorites.collectAsState()
                 val usageRefreshing by store.usageRefreshing.collectAsState()
                 val usageLoaded by store.usageLoaded.collectAsState()
@@ -301,7 +303,7 @@ class MainActivity : ComponentActivity() {
                 // cannot work: the list shows its shadow rows and no count, instead of everyone's tasks for a moment
                 // before it switches to mine.
                 val listMe = me ?: savedMe
-                val listTasks = if (listMe == null) emptyList() else tasks
+                val listTasks = remember(listMe, tasks) { if (listMe == null) emptyList() else ChatHistory.rollUp(tasks) }
                 val listLoaded = loaded && listMe != null
                 val needs = TeamRule.needsMe(listTasks, Viewer.of(listMe)).size
                 // To-dos: the board (IssuesScreen) when this Taskdesk has it for the phone (GET /api/issues answers), else the plain list.
@@ -396,7 +398,7 @@ class MainActivity : ComponentActivity() {
                         tailscaleNotice = ServerInfo.tailscaleNotice(pairing?.overTailscale == true),
                         // Two servers or more: the current one's name in the top bar, with the others to switch to.
                         servers = if (pick == null && servers.size >= 2) dev.taskdesk.mobile.ui.ServerChoice.of(servers, serverKey, onSwitch = { store.switchServer(it) }, onAdd = { store.addingServer.value = true }) else null,
-                        projects = projectsInfo, foldedProjects = foldedProjects, onFoldProject = store::toggleProject,
+                        projects = projectsInfo, foldedProjects = foldedProjects, onFoldProject = store::toggleProject, onSort = store::setListSort,
                         onOpenProject = { pid -> newTask = false; store.open(null); projectPage = pid },
                         onNewInProject = { pid -> store.loadNewTask(pid); newTaskProject = pid; newTask = true },
                         onBrowser = if (pick == null && hasBrowser) ({ liveUrl = "" }) else null,
@@ -537,7 +539,25 @@ class MainActivity : ComponentActivity() {
                                 ChatScreen(
                                     tasks.firstOrNull { it.id == id }, events, sending, error,
                                     boxId = id,
+                                    openTask = { tid -> store.setTab(Store.Tab.TASKS); store.open(tid) },
+                                    tabs = remember(id, tasks) { tasks.find { it.id == id }?.let { ChatHistory.tabs(it, tasks) }.orEmpty() },
+                                    own = tasks.find { it.id == id }?.let { TeamRule.isMine(it, Viewer.of(me)) } == true,
+                                    fullContext = personal.fullContext,
+                                    people = people.values.toList(),
+                                    openChat = store::open,
+                                    archiveSide = store::archiveSide,
+                                    branch = { eventId -> store.branch(id, eventId) },
+                                    deleteChat = { store.deleteChat(id) },
+                                    navigate = { page ->
+                                        store.open(null)
+                                        if (page != "search") {
+                                            store.setTab(Store.Tab.SETTINGS)
+                                            if (page == "connectors") subpage.value = page
+                                            else dev.taskdesk.mobile.ui.SettingsNav.page = page.takeIf { it.isNotBlank() }
+                                        }
+                                    },
                                     chatLoaded = chatLoaded,
+                                    chatSteps = me?.chatSteps,
                                     loadError = chatLoadError,
                                     onRetryLoad = store::reloadChat,
                                     sharedIn = sharedInto?.takeIf { it.first == id }?.second,
@@ -602,7 +622,9 @@ class MainActivity : ComponentActivity() {
                                     setupAction = pairing?.takeUnless { it.isDemo }?.let { pr -> { SetupChecklistButton(Api(pr), id) } },
                                     approvals = {
                                         val mine = store.vault.pending(vaultPage).filter { it.taskId == id }
-                                        dev.taskdesk.mobile.ui.ApprovalsCard(mine, onShow = store.vault::show)
+                                        val busy by store.vault.busy.collectAsState()
+                                        dev.taskdesk.mobile.ui.ApprovalsCard(mine, onShow = store.vault::show,
+                                            denyFromCard = store.vault::deny, busy = busy)
                                     },
                                 )
                             }
@@ -693,6 +715,7 @@ class MainActivity : ComponentActivity() {
                                             autoNext = store::setAutoNext,
                                             workingChip = store::setWorkingChip,
                                             voice = store::setVoice,
+                                            setChatSteps = store::setChatSteps,
                                             refreshUsage = { store.loadUsage(refresh = true) },
                                             unpair = store::unpair,
                                             reportBug = { store.askBugReport(null) },
@@ -753,6 +776,7 @@ class MainActivity : ComponentActivity() {
                                         pairing = pairing,
                                         computerOnline = macPage?.online,
                                         usageLoaded = usageLoaded,
+                                        inUse = inUse,
                                     )
                                 }
                             }
@@ -802,8 +826,52 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    // A passkey belongs to the site's origin. The browser handles the Custom Tab, and only the
+    // activity launched for this request can be dismissed. No permission to control other tabs.
+    private val approvalRequest = 7134
+    private var approvalWatch: kotlinx.coroutines.Job? = null
+
+    @Suppress("DEPRECATION")
+    private fun openApproval(taskId: String, card: dev.taskdesk.mobile.api.ChatEvent) {
+        val approval = card.approval ?: return
+        if (approval.gone() || Uri.parse(approval.url).scheme != "https") return
+        val paired = store.pairing.value ?: return
+        val page = Intent(Intent.ACTION_VIEW, Uri.parse(approval.url))
+            .putExtras(Bundle().apply { putBinder("android.support.customtabs.extra.SESSION", null) })
+        try {
+            startActivityForResult(page, approvalRequest)
+        } catch (_: android.content.ActivityNotFoundException) {
+            Toast.makeText(this, tr("Could not open the link."), Toast.LENGTH_LONG).show()
+            return
+        }
+        approvalWatch?.cancel()
+        approvalWatch = lifecycleScope.launch {
+            val api = Api(paired)
+            // MainActivity stops its list poll under the tab. Read only this chat until the card
+            // closes or the person leaves the page. A lost connection never counts as approval.
+            while (store.pairing.value == paired) {
+                delay(3000)
+                val updated = runCatching { api.events(taskId) }.getOrNull()
+                    ?.firstOrNull { it.id == card.id && it.approval?.url == approval.url }
+                if (approval.gone() || updated?.answered == true || updated?.closed != null ||
+                    updated?.approval?.done != null || updated?.approval?.gone() == true) {
+                    finishActivity(approvalRequest)
+                    break
+                }
+            }
+        }
+    }
+
+    @Deprecated("Only the Custom Tab uses the legacy request id to call finishActivity")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        @Suppress("DEPRECATION")
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == approvalRequest) approvalWatch?.cancel()
+    }
+
     private fun cardActions(id: String, openBrowser: (String?) -> Unit) = CardActions(
         pick = store::pick,
+        openApproval = { card -> openApproval(id, card) },
         explain = { cardId, i, text -> store.explain(cardId, i, text) },
         remindOption = { card, i -> store.remindFrom(id, mapOf("askId" to card.id, "option" to i)) },
         remindStep = { i -> store.remindFrom(id, mapOf("step" to i)) },

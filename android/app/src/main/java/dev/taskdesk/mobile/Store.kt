@@ -107,6 +107,8 @@ class Store(app: Application) : AndroidViewModel(app) {
     /** A connector's sign-in page sent the browser back (taskdesk://logins): the Connectors page shows how it went. */
     val loginReturn = MutableStateFlow<LoginReturn?>(null)
     val providers = MutableStateFlow<List<ProviderUsage>>(emptyList())
+    /** The one account new tasks take (GET /api/providers `inUse`, InUseState). */
+    val inUse = MutableStateFlow(InUseState.UNKNOWN)
     /** The model picker's favourites (GET /api/settings/favorites, the same list on every device). */
     val favorites = MutableStateFlow<List<ModelRows.Pick>>(emptyList())
     /** What New task opens with: a share sent to New task ("Share to…"), or a new task that did not start. */
@@ -156,6 +158,19 @@ class Store(app: Application) : AndroidViewModel(app) {
     /** Shared server: the list shows Mine or Everyone (web/team.ts `filterTasks`). Every app start opens on Mine. */
     val who = MutableStateFlow(Who.MINE)
     fun setWho(w: Who) { who.value = w }
+    /** The filter menu's Sort into: one list or by projects, the person's own setting on the server (the computer's
+     *  sidebar sorts the same way). Shown at once; back as it was when the server refuses. */
+    fun setListSort(sort: String) {
+        val p = pairing.value ?: return
+        val was = projects.value ?: return
+        if (was.sort == sort) return
+        projects.value = was.copy(sort = sort)
+        viewModelScope.launch {
+            runCatching { Api(p).setListSort(sort) }
+                .onSuccess { saved -> if (saved != null) projects.value = saved }
+                .onFailure { projects.value = was; toast.value = Toast(tr("Could not change how the list sorts.")) }
+        }
+    }
     /** The person's own settings the phone applies (PersonalPrefs.kt): read with /api/me, once a minute and whenever
      *  Settings reads or saves them, so a switch there changes the list at once. */
     val personal = MutableStateFlow(PersonalPrefs())
@@ -599,7 +614,8 @@ class Store(app: Application) : AndroidViewModel(app) {
                     includeTask(task)
                 }
                 // A task this phone just started may not be on the server yet: its 404 waits for the next poll (#1106).
-                val ev = try { api.events(id) } catch (e: ApiException) { if (NewTaskRules.notYet(e.code, id, startedAt, System.currentTimeMillis())) null else throw e }
+                val wantFolded = (TurnFold.Mode.of(me.value?.chatSteps) ?: TurnFold.Mode.FOLD) == TurnFold.Mode.FOLD
+                val ev = try { api.events(id, folded = wantFolded) } catch (e: ApiException) { if (NewTaskRules.notYet(e.code, id, startedAt, System.currentTimeMillis())) null else throw e }
                 if (ev != null && pairing.value == p) {
                     VoiceOutbox.settle(id, ev)
                     if (gen == chatLoadGen && openTask.value == id) {
@@ -791,7 +807,7 @@ class Store(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             try {
                 val a = launch { runCatching { Api(p).accounts(refresh) }.onSuccess { accounts.value = it }.onFailure { if (refresh) toast.value = Toast(tr("Could not check the accounts: {error}", "error" to it.message)) } }
-                runCatching { providers.value = Api(p).providers() }
+                runCatching { Api(p).providersPage() }.onSuccess { page -> providers.value = page.providers; inUse.value = page.inUse }
                 a.join()
             } finally {
                 usageLoaded.value = true
@@ -801,6 +817,15 @@ class Store(app: Application) : AndroidViewModel(app) {
     }
 
     fun setWorkingChip(on: Boolean) = setting { me.value = me.value?.copy(workingChip = it.setWorkingChip(on)) }
+    /** "Steps in the chat": instant (the chat folds at once); a failed call moves it back. */
+    fun setChatSteps(mode: String) {
+        val before = me.value ?: return
+        me.value = before.copy(chatSteps = mode, chatStepsSet = mode)
+        val p = pairing.value ?: return
+        viewModelScope.launch {
+            try { me.value = me.value?.copy(chatSteps = Api(p).setChatSteps(mode)) } catch (e: Exception) { me.value = me.value?.copy(chatSteps = before.chatSteps, chatStepsSet = before.chatStepsSet); error.value = e.message }
+        }
+    }
     fun setVoice(on: Boolean) = setting { me.value = me.value?.copy(voice = it.setVoice(on)) }
     /** The UI language (I18n.kt): at once here, then saved on the server for every device. */
     fun setLanguage(ctx: android.content.Context, code: String) { I18n.set(ctx, code); setting { it.setLanguage(code); me.value = me.value?.copy(language = code) } }
@@ -1322,7 +1347,47 @@ class Store(app: Application) : AndroidViewModel(app) {
         action(id, "card-command", mapOf("askId" to card.id, "index" to index)) { toast.value = Toast(tr("Command sent")) }
     }
 
+    /** Fork and side both return a chat to open. Never jump away from a chat the person selected meanwhile. */
+    fun branch(id: String, eventId: String?) {
+        val p = pairing.value ?: return
+        viewModelScope.launch {
+            var next: ChatHistory.Opened? = null
+            var created: TaskItem? = null
+            val ok = call { api ->
+                val result = if (eventId == null) api.action(id, "side") else api.action(id, "fork", mapOf("eventId" to eventId))
+                val opened = dev.taskdesk.mobile.api.json.decodeFromString<ChatHistory.Opened>(result)
+                next = opened
+                created = runCatching { api.task(opened.newTaskId) }.getOrNull()
+            }
+            if (!ok || p != pairing.value) return@launch
+            val chat = next ?: return@launch
+            chat.text?.let { Drafts.set(getApplication(), chat.newTaskId, it) }
+            created?.let { includeTask(it) }
+            if (openTask.value == id) open(chat.newTaskId)
+        }
+    }
+
+    /** Archive pages are retained across polls, so remove a deleted row explicitly. */
+    fun deleteChat(id: String) {
+        val p = pairing.value ?: return
+        action(id, "delete") {
+            if (p != pairing.value) return@action
+            tasks.value = tasks.value.filter { it.id != id }
+            Drafts.set(getApplication(), id, "")
+            Drafts.setQuote(getApplication(), id, null)
+            if (openTask.value == id) open(null)
+        }
+    }
+
+    fun archiveSide(side: TaskItem) {
+        action(side.id, "archive") {
+            if (openTask.value == side.id) open(side.sideOf)
+            toast.value = Toast(tr("Archived"), undo = { action(side.id, "unarchive") })
+        }
+    }
+
     fun archive(id: String) {
+        tasks.value.find { it.id == id && it.sideOf != null }?.let { return archiveSide(it) }
         val wf = tasks.value.firstOrNull { it.id == id }?.hasWorkflow == true
         action(id, "archive") { decided(id, if (wf) tr("Back in Scheduled") else tr("Archived"), undo = { action(id, "unarchive") }, leave = true) }
     }
@@ -1524,6 +1589,7 @@ class Store(app: Application) : AndroidViewModel(app) {
     /** A row's swipe or long-press menu: archive, unarchive, remind (in 1 hour) or unremind. The row leaves at once;
      *  Archive and the reminder say so in the toast, with Undo. */
     fun listAction(t: TaskItem, name: String) {
+        if (name == "delete") return deleteChat(t.id)
         val id = t.id
         val until = System.currentTimeMillis() + 3_600_000
         hidden.value = hidden.value + id

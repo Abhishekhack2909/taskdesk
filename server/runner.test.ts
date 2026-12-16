@@ -310,9 +310,11 @@ test('a removed provider waits with a hint instead of an error (#1369)', async (
   assert.equal(t.status, 'input');
   assert.equal(t.pending, 'limit', 'waiting, not Error');
   const evs = store.getEvents(task.id);
-  const hint = evs.find((e) => e.kind === 'status');
-  assert.ok(hint?.kind === 'status' && /was removed/.test(hint.text) && /Pick another model/.test(hint.text), 'plain hint as the status line');
-  assert.ok(!evs.some((e) => e.kind === 'error'), 'no red error line');
+  // An error row in the chat (it never folds away), while the task only waits (no error state, no report offer).
+  const hint = evs.find((e) => e.kind === 'error');
+  assert.ok(hint?.kind === 'error' && /was removed/.test(hint.text) && /Pick another model/.test(hint.text), 'the hint as an error row');
+  assert.equal(hint.tone, 'danger');
+  assert.equal(hint.labelKey, 'The provider "{provider}" of this task was removed. Pick another model: ⌘⇧M (⌘K → Model…).');
   assert.ok(!evs.some((e) => e.kind === 'ask' && e.proposal?.kind === 'bug'), 'no bug-report card for a setup state');
   assert.equal(t.limitRemoved, 'gone-provider');
   store.deleteTask(task.id);
@@ -653,6 +655,20 @@ const codexWorks = (id: string) =>
     { type: 'turn.completed', usage: { input_tokens: 1, cached_input_tokens: 0, output_tokens: 1 } },
   ].map((e) => JSON.stringify(e)).join('\n') + '\n');
 
+test('a limited Codex account yields to a higher provider before another Codex account', async (t) => {
+  const { resumeOnFallback } = await import('./runner.ts');
+  codexFallback(t);
+  fs.writeFileSync(path.join(data, 'providers.json'), JSON.stringify([
+    { id: 'codex', kind: 'codex', name: 'Codex', models: [''] },
+    { id: 'codex-2', kind: 'codex', name: 'Second account', models: [''] },
+  ]));
+  const task = ownTask('sam');
+  store.updateTask(task.id, { provider: 'codex', model: '', status: 'input', pending: 'limit', brief: 'Resume', providerRetryAt: { codex: Date.now() + 60_000 } });
+  assert.equal(await resumeOnFallback(), 1);
+  assert.equal(task.provider, undefined, 'Claude is first and has room');
+  await until('the resumed turn settles', () => !task.busy);
+});
+
 test('a waiting Codex re-login skips the target login and can resume on a different Codex account', async (t) => {
   const { resumeLimited, resumeOnFallback, returnFromLimit } = await import('./runner.ts');
   codexFallback(t); // This provider uses the default Codex login folder, even with its own id.
@@ -740,6 +756,24 @@ test('a signed-out Codex account resumes itself after signing in again', async (
   assert.notEqual(current.pending, 'limit');
   assert.equal(current.limitSignedOut, null);
   assert.equal(store.getEvents(task.id).filter((e) => e.kind === 'error').length, 0);
+});
+
+test('a manual account choice ("Use for new chats") ends at its limit and preserves saved fallback order and approval modes (#3824, #3865)', async (t) => {
+  const { getSettings, saveSettings } = await import('./settings.ts');
+  const { noteProviderStatus } = await import('./runner.ts');
+  codexFallback(t);
+  const previous = getSettings('kim');
+  const fallback = { by: 'order' as const, order: ['claude', 'openrouter', 'codex-fb'], modes: { openrouter: 'ask' as const, 'codex-fb': 'auto' as const } };
+  saveSettings({ fallback, preferredAccount: { agent: 'codex-fb', account: 'codex-fb' } }, 'kim');
+  t.after(() => {
+    saveSettings({ fallback: previous.fallback, preferredAccount: previous.preferredAccount ?? null }, 'kim');
+  });
+  noteProviderStatus('kim', { id: 'codex-fb', kind: 'codex', name: 'Codex', models: [''], ready: true, usage: [{ pct: 40, resetsAt: Date.now() + 60_000 }] });
+  assert.deepEqual(getSettings('kim').preferredAccount, { agent: 'codex-fb', account: 'codex-fb' });
+  // Exhausting the manually selected account clears preferredAccount while leaving fallback order and approval modes intact.
+  noteProviderStatus('kim', { id: 'codex-fb', kind: 'codex', name: 'Codex', models: [''], ready: true, usage: [{ pct: 100, resetsAt: Date.now() + 60_000 }] });
+  assert.equal(getSettings('kim').preferredAccount, null);
+  assert.deepEqual(getSettings('kim').fallback, fallback);
 });
 
 test('the failed-turn wait never runs the failed provider by itself (#2867)', async (t) => {

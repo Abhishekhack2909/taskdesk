@@ -202,6 +202,14 @@ enum IssueRules {
     static func recentDone(_ i: Issue, now: Double = Date().timeIntervalSince1970 * 1000, windowMs: Double = 14 * 86_400_000) -> Bool { now - (i.doneAt ?? i.updatedAt) < windowMs }
     /// Open ones always; done and won't do for 14 days or the window (web/issues.ts recentEnough).
     static func recentEnough(_ i: Issue, now: Double = Date().timeIntervalSince1970 * 1000, windowMs: Double = 14 * 86_400_000) -> Bool { !closed(i) || recentDone(i, now: now, windowMs: windowMs) }
+    /// The group chips under the filter (web/issues.ts mineGroupIds, web/issues.cases.json "mineGroups"): with several
+    /// people Mine offers only the groups with a to-do of mine on screen (open, or done within the window; "none" for one
+    /// without a group), so a group only someone else's to-dos use never shows; Everyone, or alone, every group (nil).
+    static func mineGroupIds(_ items: [Issue], who: Who, me: String, team: Bool, simple: Bool, now: Double = Date().timeIntervalSince1970 * 1000, windowMs: Double) -> Set<String>? {
+        guard team && who == .mine else { return nil }
+        return Set(items.filter { shown($0, who: who, me: me, team: team, simple: simple) && recentEnough($0, now: now, windowMs: windowMs) }
+            .map { ($0.group ?? "").isEmpty ? "none" : $0.group! })
+    }
 
     /// Display › Grouping (web/issues.ts GROUPINGS): the list's sections and the board's columns, saved per layout. On
     /// the board "Who does it" is its classic lanes; the board has no "No grouping".
@@ -292,16 +300,6 @@ enum IssueRules {
         }
     }
 
-    static func statusIcon(_ s: String) -> String {
-        switch s {
-        case "backlog": return "circle.dashed"
-        case "todo": return "circle"
-        case "progress": return "circle.lefthalf.filled"
-        case "review": return "circle.righthalf.filled"
-        case "done": return "checkmark.circle.fill"
-        default: return "xmark.circle"
-        }
-    }
 
     static func statusColor(_ s: String) -> Color {
         switch s {
@@ -312,15 +310,6 @@ enum IssueRules {
         }
     }
 
-    static func priorityIcon(_ p: Int) -> String {
-        switch p {
-        case 1: return "exclamationmark.square.fill"
-        case 2: return "chart.bar.fill"
-        case 3: return "chart.bar"
-        case 4: return "chart.bar.xaxis"
-        default: return "minus"
-        }
-    }
 }
 
 extension Store {
@@ -453,13 +442,63 @@ struct IssuesView: View {
     }
     private var cmp: (Issue, Issue) -> Bool { IssueRules.sorter(orderBy, desc: desc) }
     private var isDefault: Bool { orderBy == .priority && !desc && groupBy == .who }
-    private var shown: [Issue] {
+    /// What the filter and the search show, before the group chip (web/Issues.tsx `scoped`).
+    private var scoped: [Issue] {
         guard let l = store.issueList else { return [] }
         let (who, team, simple) = (who, team, simple)
-        return l.issues.filter { i in
-            (groupFilter == "all" || i.group == groupFilter)
-                && IssueRules.shown(i, who: who, me: l.me, team: team, simple: simple)
-                && IssueRules.matches(i, query)
+        return l.issues.filter { i in IssueRules.shown(i, who: who, me: l.me, team: team, simple: simple) && IssueRules.matches(i, query) }
+    }
+    /// The group chips: under Mine with several people only the groups with a to-do of mine on screen, Done counted while
+    /// it shows (web/Issues.tsx `tabs`); else every group.
+    private var chipGroups: [IssueGroup] {
+        let ids = IssueRules.mineGroupIds(scoped, who: who, me: me, team: team, simple: simple, windowMs: !simple && showOlder ? .infinity : doneWindow.ms)
+        return store.issueGroups.filter { ids?.contains($0.id) ?? true }
+    }
+    private var shown: [Issue] {
+        let all = scoped
+        return groupFilter == "all" ? all : all.filter { $0.group == groupFilter }
+    }
+
+    /// Layout-coupled loading skeleton for To-dos: matches `SimpleIssueRow` (checkbox + title + due/group) or `IssueRow` (priority + title + key/meta) in sections.
+    @ViewBuilder private var issueListSkeleton: some View {
+        let widths: [CGFloat] = [0.68, 0.54, 0.78, 0.60, 0.72]
+        ForEach(0..<2, id: \.self) { sec in
+            Section {
+                ForEach(0..<(sec == 0 ? 3 : 2), id: \.self) { i in
+                    let idx = sec * 3 + i
+                    HStack(alignment: .top, spacing: 10) {
+                        if simple {
+                            Skeleton(width: 20, height: 20, radius: 10)
+                        } else {
+                            Skeleton(width: 16, height: 16, radius: 4).padding(.top, 2)
+                        }
+                        VStack(alignment: .leading, spacing: 6) {
+                            GeometryReader { g in
+                                Skeleton(width: g.size.width * widths[idx % widths.count], height: 14)
+                            }
+                            .frame(height: 14)
+                            HStack(spacing: 8) {
+                                if !simple { Skeleton(width: 44, height: 10, radius: 4) }
+                                Skeleton(width: 54, height: 10, radius: 4)
+                                Skeleton(width: 68, height: 10, radius: 4)
+                            }
+                        }
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.vertical, 6)
+                    .padding(.horizontal, 12)
+                    .background(Palette.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Palette.line, lineWidth: 0.5))
+                    .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
+                    .accessibilityElement()
+                    .accessibilityLabel(Text(tr("Loading…")))
+                    .accessibilityHidden(idx > 0)
+                }
+            } header: {
+                Skeleton(width: sec == 0 ? 78 : 96, height: 12, radius: 4)
+            }
         }
     }
 
@@ -476,21 +515,25 @@ struct IssuesView: View {
                     .listRowBackground(Color.clear)
                     .listRowSeparator(.hidden)
                 }
-                if !store.issueGroups.isEmpty {
+                if !chipGroups.isEmpty {
                     groupChips.listRowInsets(EdgeInsets()).listRowBackground(Color.clear).listRowSeparator(.hidden)
                 }
             }
-            if store.issueList == nil { Section { SkeletonRows(count: 4) } }
+            if store.issueList == nil { issueListSkeleton }
             else if simple { simpleSections(all) } else if groupBy == .who { whoSections(all) } else { listSections(all) }
         }
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
         .background(Palette.bg)
         .listRowSpacing(8)
-        .searchable(text: $query, prompt: tr("Search to-dos"))
+        .resettableSearchable(text: $query, prompt: tr("Search to-dos"))
         .refreshable { await store.refresh() }
         .navigationTitle(tr("To-dos"))
         .onChange(of: groupRaw) { _, _ in showOlder = false }
+        // A picked group whose chip is gone (e.g. switched to Mine) falls back to All (web/Issues.tsx).
+        .onChange(of: chipGroups.map(\.id), initial: true) { _, ids in
+            if store.issueList != nil && groupFilter != "all" && !ids.contains(groupFilter) { groupFilter = "all" }
+        }
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 if simple {
@@ -637,8 +680,8 @@ struct IssuesView: View {
     /// The small mark in front of a group's name: its status or priority icon, a group's color.
     @ViewBuilder private func groupMark(_ key: String) -> some View {
         switch groupBy {
-        case .status: Image(systemName: IssueRules.statusIcon(key)).foregroundStyle(IssueRules.statusColor(key))
-        case .priority: Image(systemName: IssueRules.priorityIcon(Int(key) ?? 0)).foregroundStyle(Palette.inkMuted)
+        case .status: StatusGlyph(status: key, size: 13)
+        case .priority: PriorityGlyph(priority: Int(key) ?? 0, size: 13)
         case .group: Circle().fill(Color(personHex: store.issueList?.groups.first { $0.id == key }?.color ?? "") ?? Palette.inkFaint).frame(width: 7, height: 7)
         case .label where key != IssueRules.noLabel:
             Circle().fill(Color(personHex: store.issueList?.labels.first { $0.name.lowercased() == key }?.color ?? "") ?? Palette.inkFaint).frame(width: 7, height: 7)
@@ -661,7 +704,7 @@ struct IssuesView: View {
             HStack(spacing: 6) {
                 Button { groupFilter = "all" } label: { Text(tr("All")).padding(.horizontal, 12).frame(height: 28) }
                     .buttonStyle(ChipStyle(on: groupFilter == "all"))
-                ForEach(store.issueGroups) { g in
+                ForEach(chipGroups) { g in
                     Button { groupFilter = groupFilter == g.id ? "all" : g.id } label: {
                         HStack(spacing: 4) {
                             Circle().fill(Color(personHex: g.color) ?? Palette.inkFaint).frame(width: 7, height: 7)
@@ -678,14 +721,32 @@ struct IssuesView: View {
     }
 
     private func row(_ i: Issue) -> some View {
-        // A card with room to the screen's edges (16 pt, like the group chips above it).
-        Button { editing = i } label: {
-            IssueRow(issue: i, store: store).equatable()
-                .padding(.horizontal, 12)
-                .padding(.vertical, 10)
-                .background(Color.clear.raisedCard())
-        }
+        // A card with room to the screen's edges (16 pt, like the group chips above it). On the left the status circle:
+        // a tap picks the status (Done ticks it off), like Linear's phone app and the web's row; the rest opens the to-do.
+        HStack(alignment: .top, spacing: 0) {
+            Menu {
+                Picker(tr("Status"), selection: Binding(get: { i.status }, set: { s in setStatus(i, s) })) {
+                    ForEach(IssueRules.statuses, id: \.self) { s in Label { Text(IssueRules.name(s)) } icon: { IssueGlyph.menuImage(status: s) }.tag(s) }
+                }
+            } label: {
+                StatusGlyph(status: i.status, size: 17)
+                    .frame(width: 44, height: 42)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.borderless)
+            .disabled(store.offline)
+            .accessibilityLabel(tr("Status"))
+            .accessibilityValue(IssueRules.name(i.status))
+            Button { editing = i } label: {
+                IssueRow(issue: i, store: store).equatable()
+                    .padding(.trailing, 12)
+                    .padding(.vertical, 10)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
+            }
             .buttonStyle(PressableStyle())
+        }
+            .background(Color.clear.raisedCard())
             .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
             .listRowBackground(Color.clear)
             .listRowSeparator(.hidden)
@@ -702,6 +763,13 @@ struct IssuesView: View {
                     Button { Task { _ = await store.editIssue(i, IssueRules.moveInto(.people, i, me: me)) } } label: { Label(tr("Take it"), systemImage: "person") }.tint(.blue)
                 }
             }
+    }
+
+    private func setStatus(_ i: Issue, _ s: String) {
+        guard s != i.status else { return }
+        if s == "done" { done(i); return }
+        Haptics.selection()
+        Task { _ = await store.editIssue(i, ["status": s]) }
     }
 
     private func done(_ i: Issue) {
@@ -863,17 +931,15 @@ struct IssueRow: View, Equatable {
     var body: some View {
         let closed = IssueRules.closed(issue)
         HStack(alignment: .top, spacing: 10) {
-            Image(systemName: IssueRules.priorityIcon(issue.priority))
-                .font(.system(size: 13))
-                .foregroundStyle(issue.priority == 1 ? Palette.danger : Palette.inkMuted)
-                .frame(width: 20, height: 22)
-                .accessibilityLabel(tr(IssueRules.priorities[min(max(issue.priority, 0), 4)]))
             VStack(alignment: .leading, spacing: 4) {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
                     Text(issue.text).font(.body).foregroundStyle(closed ? Palette.inkFaint : Palette.ink).strikethrough(issue.status == "canceled").multilineTextAlignment(.leading)
                 }
                 HStack(spacing: 8) {
-                    // Linear's rows lead with the key.
+                    // The priority only when one is set (the web's cards do the same); then Linear's key.
+                    if issue.priority > 0 {
+                        PriorityGlyph(priority: issue.priority, size: 11)
+                    }
                     Text(issue.key).monospacedDigit().foregroundStyle(Palette.inkFaint)
                     if let assignee {
                         Label(assignee, systemImage: "person")
@@ -895,6 +961,10 @@ struct IssueRow: View, Equatable {
                 }
                 .font(.caption)
                 .lineLimit(1)
+                // A working agent's Now line (web: the card's `is-now`).
+                if !closed, let agent, agent.busy || agent.status == "working", let now = agent.now?.shown(), !now.isEmpty {
+                    Text(now).font(.caption).foregroundStyle(Palette.inkFaint).lineLimit(1)
+                }
             }
             Spacer(minLength: 0)
         }
@@ -998,14 +1068,14 @@ struct IssueEditor: View {
                 if !simple {
                     Menu {
                         Picker(tr("Status"), selection: $status) {
-                            ForEach(IssueRules.statuses, id: \.self) { s in Label(IssueRules.name(s), systemImage: IssueRules.statusIcon(s)).tag(s) }
+                            ForEach(IssueRules.statuses, id: \.self) { s in Label { Text(IssueRules.name(s)) } icon: { IssueGlyph.menuImage(status: s) }.tag(s) }
                         }
-                    } label: { chip(IssueRules.statusIcon(status), IssueRules.name(status), tint: IssueRules.statusColor(status)) }
+                    } label: { chip(nil, IssueRules.name(status), glyph: AnyView(StatusGlyph(status: status, size: 13))) }
                     Menu {
                         Picker(tr("Priority"), selection: $priority) {
-                            ForEach([1, 2, 3, 4, 0], id: \.self) { p in Label(tr(IssueRules.priorities[p]), systemImage: IssueRules.priorityIcon(p)).tag(p) }
+                            ForEach([1, 2, 3, 4, 0], id: \.self) { p in Label { Text(tr(IssueRules.priorities[p])) } icon: { IssueGlyph.menuImage(priority: p) }.tag(p) }
                         }
-                    } label: { chip(IssueRules.priorityIcon(priority), tr(IssueRules.priorities[priority]), tint: priority == 1 ? Palette.danger : Palette.inkMuted) }
+                    } label: { chip(nil, tr(IssueRules.priorities[priority]), glyph: AnyView(PriorityGlyph(priority: priority, size: 13))) }
                 }
                 // Who does it: with several people, or when someone else does it (web/Issues.tsx).
                 if !simple || IssueRules.whoShown(people: store.issueList?.people.count ?? 0) || (assignee != nil && assignee != store.issueList?.me) {
@@ -1067,9 +1137,10 @@ struct IssueEditor: View {
     }
 
     /// One property chip (Linear's): an icon or a colour dot, the value; faint while it is not set.
-    private func chip(_ icon: String?, _ text: String, tint: Color = Palette.inkMuted, faint: Bool = false, dot: Color? = nil) -> some View {
+    private func chip(_ icon: String?, _ text: String, tint: Color = Palette.inkMuted, faint: Bool = false, dot: Color? = nil, glyph: AnyView? = nil) -> some View {
         HStack(spacing: 6) {
             if let dot { Circle().fill(dot).frame(width: 8, height: 8) }
+            if let glyph { glyph }
             if let icon { Image(systemName: icon).font(.system(size: 12, weight: .semibold)).foregroundStyle(faint ? Palette.inkFaint : tint) }
             Text(text).font(.subheadline.weight(.medium)).foregroundStyle(faint ? Palette.inkFaint : Palette.ink).lineLimit(1)
         }

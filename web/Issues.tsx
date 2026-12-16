@@ -13,10 +13,11 @@ import { ariaKeys } from "./keys.ts";
 import { DatePick, TimePick } from "./DatePick.tsx";
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type DragEvent, type ReactNode } from "react";
 import { agoText } from "./ago.ts";
-import { api, type Issue, type IssueFields, type IssueGroup, type IssueList, type IssueStatus, type Task } from "./api.ts";
+import { api, nowText, type Issue, type IssueFields, type IssueGroup, type IssueList, type IssueStatus, type Task } from "./api.ts";
 import { fold, hasFolded } from "./find.ts";
 import { I } from "./icons.tsx";
-import { Badge, Button, Chip, Dot, Empty, IconButton, Segmented, Select, Kbd, SkeletonRows } from "./ui.tsx";
+import { Badge, Button, Chip, Dot, Empty, IconButton, Segmented, Select, Kbd, Skeleton } from "./ui.tsx";
+import { IssuesSkeleton } from "./skeletons.tsx";
 import { Button as UiButton } from "./components/ui/button.tsx";
 import { Input } from "./components/ui/input.tsx";
 import { Textarea } from "./components/ui/textarea.tsx";
@@ -26,7 +27,7 @@ import { RadioGroup, RadioGroupItem } from "./components/ui/radio-group.tsx";
 import { Popover, PopoverAnchor, PopoverContent, PopoverTrigger } from "./components/ui/popover.tsx";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, menuItem } from "./components/ui/dropdown-menu.tsx";
 import { needsYou } from "./view.ts";
-import { LANES, STATUS_NAMES, whoShown, todoStyleOf, dueSections, othersShown, type TodoStyle, PRIORITY_NAMES, WHO, NO_LABEL, ORDER_FIELDS, PROPS, DEFAULT_GROUP, FIXED_KEYS, addFieldsFor, byDone, cleanGroupBy, cleanHidden, cleanOrderDir, cleanOrderField, cleanWho, displayChanged, doneLast, dropFields, existingGroup, groupingsFor, groupIssues, hasDirection, nextGroupBy, orderSorter, recentEnough, uniqueOrder, DONE_WINDOWS, DEFAULT_DONE_WINDOW, doneWindowMs, doneWindowOf, type DoneWindow, type GroupBy, type Layout, type OrderDir, type OrderField, type Prop, dropInto, issueBack, issueChangeText, laneOf, boardLaneIds, peopleLaneName, matches, nextWho, quickAddHow, shownFor, visibleGroupIds, type AddTarget, type LaneId, type Who } from "./issues.ts";
+import { LANES, STATUS_NAMES, whoShown, todoStyleOf, dueSections, othersShown, type TodoStyle, PRIORITY_NAMES, WHO, NO_LABEL, ORDER_FIELDS, PROPS, DEFAULT_GROUP, FIXED_KEYS, addFieldsFor, byDone, cleanGroupBy, cleanHidden, cleanOrderDir, cleanOrderField, cleanWho, displayChanged, doneLast, dropFields, existingGroup, groupingsFor, groupIssues, hasDirection, nextGroupBy, orderSorter, recentEnough, uniqueOrder, DONE_WINDOWS, DEFAULT_DONE_WINDOW, doneWindowMs, doneWindowOf, type DoneWindow, type GroupBy, type Layout, type OrderDir, type OrderField, type Prop, dropInto, issueBack, issueChangeText, laneOf, boardLaneIds, peopleLaneName, matches, nextWho, quickAddHow, shownFor, mineGroupIds, type AddTarget, type LaneId, type Who } from "./issues.ts";
 import { GROUP_COLORS, REMIND_STEPS, dueLabel, hasTime, remindLabel } from "./todos.ts";
 import { NEW_TODO, TODOS_EVENT } from "./Todos.tsx";
 import { record, undoable } from "./undo.ts";
@@ -69,7 +70,7 @@ const SETTINGS_EVENT = "taskdesk:settings";
 
 export function StatusIcon({ s, size = 14 }: { s: IssueStatus; size?: number }) {
   const tr = useT();
-  const c = { backlog: "var(--ink-disabled)", todo: "var(--ink-muted)", progress: "#d97706", review: "#16a34a", done: "var(--info)", canceled: "var(--ink-disabled)" }[s];
+  const c = { backlog: "var(--ink-faint)", todo: "var(--ink-muted)", progress: "var(--st-progress)", review: "var(--st-review)", done: "var(--st-done)", canceled: "var(--ink-faint)" }[s];
   return (
     <svg className="is-st" width={size} height={size} viewBox="0 0 14 14" aria-label={tr(STATUS_NAMES[s])} role="img">
       {s === "backlog" && <circle cx="7" cy="7" r="5.5" fill="none" stroke={c} strokeWidth="1.5" strokeDasharray="2.2 2" />}
@@ -171,7 +172,7 @@ export function PriorityIcon({ p }: { p: number }) {
     return (
       <svg className="is-prio urgent" width="14" height="14" viewBox="0 0 14 14" role="img" aria-label={tr("Urgent")}>
         <rect x="1" y="1" width="12" height="12" rx="3" fill="var(--danger)" />
-        <path d="M7 3.8v4M7 10v.2" stroke="#fff" strokeWidth="1.6" strokeLinecap="round" />
+        <path d="M7 3.8v4M7 10v.2" stroke="var(--surface)" strokeWidth="1.6" strokeLinecap="round" />
       </svg>
     );
   if (!p)
@@ -466,7 +467,7 @@ export function IssuesPage({ tasks, multi, onOpenTask, flash, onBack, side = fal
   // Build Mine's tabs before applying the group filter so sibling groups stay reachable.
   const scoped = useMemo(() => (data?.issues ?? []).filter((i) => shownFor(i, who, me, team, simple) && matches(i, q)), [data, who, me, team, simple, q]);
   const showOlder = !simple && view === "board" && allDone;
-  const mineGroups = useMemo(() => team && who === "mine" ? visibleGroupIds(scoped, Date.now(), showOlder ? Infinity : doneWindowMs(doneWindow)) : null, [team, who, scoped, showOlder, doneWindow]);
+  const mineGroups = useMemo(() => mineGroupIds(scoped, who, me, team, simple, Date.now(), showOlder ? Infinity : doneWindowMs(doneWindow)), [team, who, me, simple, scoped, showOlder, doneWindow]);
   const tabs = useMemo(() => mineGroups ? groups.filter((g) => mineGroups.has(g.id)) : groups, [groups, mineGroups]);
   const noGroup = mineGroups ? mineGroups.has("none") : data?.issues.some((i) => !i.group);
   useEffect(() => {
@@ -795,7 +796,7 @@ export function IssuesPage({ tasks, multi, onOpenTask, flash, onBack, side = fal
         {i.assignee === "agent" && t && i.status !== "done" && (
           <div className="is-card-now">
             <AgentState task={t} />
-            {t.now?.text && (t.busy || t.status === "working") && <span className="is-now">{serverText(t.now.text)}</span>}
+            {t.now?.text && (t.busy || t.status === "working") && <span className="is-now">{nowText(t.now)}</span>}
           </div>
         )}
         {((shows("labels") && i.labels.length > 0) || (shows("due") && i.due) || (shows("task") && i.card && taskOf(i.taskId)) || (shows("status") && i.status !== "backlog" && i.status !== "todo" && i.status !== "done" && i.assignee !== "agent")) && (
@@ -1013,22 +1014,27 @@ export function IssuesPage({ tasks, multi, onOpenTask, flash, onBack, side = fal
           setOpen(i.id);
         }}
       >
-        {shows("priority") && <PriorityIcon p={i.priority} />}
-        {shows("status") && <IconButton
-          size="sm"
-          className="is-st-btn"
-          label={tr("Next status")}
-          tip={tr("Next status · S")}
-          onClick={(e) => {
-            e.stopPropagation();
-            void edit(i, { status: STATUS_ORDER[(STATUS_ORDER.indexOf(i.status) + 1) % 5] });
-          }}
-        >
-          <StatusIcon s={i.status} />
-        </IconButton>}
+        {shows("status") && (
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <IconButton size="sm" className="is-st-btn" label={tr("Status") + " · " + tr(STATUS_NAMES[i.status])} tip={tr("Status")} onClick={(e) => e.stopPropagation()}>
+                <StatusIcon s={i.status} />
+              </IconButton>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="start" onClick={(e) => e.stopPropagation()}>
+              {STATUS_ORDER.map((s) => (
+                <DropdownMenuItem key={s} onSelect={() => { if (i.status !== s) void edit(i, { status: s }); }}>
+                  <StatusIcon s={s} /> {tr(STATUS_NAMES[s])}
+                  {i.status === s && <I.check />}
+                </DropdownMenuItem>
+              ))}
+            </DropdownMenuContent>
+          </DropdownMenu>
+        )}
         <span className="is-row-title">{i.text}</span>
         {i.assignee === "agent" && t && i.status !== "done" && <AgentState task={t} />}
         <span className="is-row-meta">
+          {i.priority > 0 && shows("priority") && <PriorityIcon p={i.priority} />}
           {shows("labels") && i.labels.map((l) => (
             <Lbl key={l} name={l} labels={data?.labels} />
           ))}
@@ -1227,7 +1233,7 @@ export function IssuesPage({ tasks, multi, onOpenTask, flash, onBack, side = fal
       <header className="is-top">
         {!side && <h1>{tr("To-dos")}</h1>}
         {team && <Segmented tabs className="is-seg is-who" label={tr("Whose to-dos")} value={who} onChange={setWho} options={WHO.map((w) => ({ value: w.id, label: tr(w.name), tip: `${tr(w.tip)} · F` }))} />}
-        <span className="is-count">{tr("{n} open", { n: counts.open })}</span>
+        <span className="is-count">{data ? tr("{n} open", { n: counts.open }) : <Skeleton className="is-count-skel" />}</span>
         {!simple && <div className="is-order-wrap">
           <Popover open={orderOpen} onOpenChange={setOrderOpen}>
             <PopoverTrigger asChild>
@@ -1295,7 +1301,7 @@ export function IssuesPage({ tasks, multi, onOpenTask, flash, onBack, side = fal
       </div>}
       {!simple && view === "board" && quick}
       <div className="is-body">
-        <div className="is-main">{!data ? <SkeletonRows rows={6} className="is-loading" label={tr("Loading…")} /> : simple ? simpleList : view === "board" ? board : list}</div>
+        <div className="is-main">{!data ? <IssuesSkeleton simple={simple} view={view} showGroup={group === "all"} label={tr("Loading…")} /> : simple ? simpleList : view === "board" ? board : list}</div>
         {current && (
           <Detail
             key={current.id}
@@ -1773,7 +1779,7 @@ function Detail({
               <span key={l} className="is-lbl removable">
                 <i style={{ background: data.labels.find((x) => x.name === l)?.color ?? "var(--ink-disabled)" }} />
                 {l}
-                <IconButton size="xs" label={tr("Remove {name}", { name: l })} onClick={() => void onEdit({ labels: i.labels.filter((x) => x !== l) })}>
+                <IconButton size="sm" className="close-x" label={tr("Remove {name}", { name: l })} onClick={() => void onEdit({ labels: i.labels.filter((x) => x !== l) })}>
                   <I.close />
                 </IconButton>
               </span>
@@ -1813,7 +1819,7 @@ function Detail({
                 {tr("Agent chat")}
                 <AgentState task={task} />
               </div>
-              <p>{task.now?.text && (task.busy || task.status === "working") ? serverText(task.now.text) : serverText(task.title)}</p>
+              <p>{task.now?.text && (task.busy || task.status === "working") ? nowText(task.now) : serverText(task.title)}</p>
               <Button size="sm" onClick={() => onOpenTask(task)}>
                 {tr("Open the chat")}
               </Button>

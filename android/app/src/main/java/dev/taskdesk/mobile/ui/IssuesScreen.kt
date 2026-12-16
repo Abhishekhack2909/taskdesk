@@ -34,6 +34,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Refresh
@@ -64,6 +65,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -155,7 +157,14 @@ fun IssuesScreen(
     // The lanes shown as sections under the filter (web/issues.ts boardLaneIds): with several people Mine has no Todo.
     val shownLanes = IssueRules.boardLanes(view.who, team)
     val byTaskId = remember(tasks) { tasks.associateBy { it.id } }
-    val shown = IssueRules.filter(list.issues, view.who, group?.takeIf { g -> list.groups.any { it.id == g } }, query, list.me, team, simple)
+    // The group chips: under Mine with several people only the groups with a to-do of mine on screen, Done counted
+    // while it shows (web/Issues.tsx `tabs`, IssueRules.mineGroupIds); else every group. A picked group whose chip is
+    // gone falls back to All.
+    val mineIds = IssueRules.mineGroupIds(IssueRules.filter(list.issues, view.who, null, query, list.me, team, simple), view.who, list.me, team, simple,
+        windowMs = if (!simple && showOlder) Double.POSITIVE_INFINITY else doneMs)
+    val chipGroups = list.groups.filter { mineIds?.contains(it.id) ?: true }
+    LaunchedEffect(chipGroups.map { it.id }) { if (group != null && chipGroups.none { it.id == group }) group = null }
+    val shown = IssueRules.filter(list.issues, view.who, group?.takeIf { g -> chipGroups.any { it.id == g } }, query, list.me, team, simple)
 
     Scaffold(
         containerColor = p.bg,
@@ -202,11 +211,11 @@ fun IssuesScreen(
                 )
             }
             // Mine · Everyone (several people only), then the groups (once there are any).
-            if (team || list.groups.isNotEmpty()) Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (team || chipGroups.isNotEmpty()) Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (team) IssueRules.Who.entries.forEach { w -> FilterChip(selected = view.who == w, onClick = { actions.view(view.copy(who = w)) }, label = { Text(w.label) }) }
-                if (list.groups.isNotEmpty()) {
+                if (chipGroups.isNotEmpty()) {
                     if (team) Box(Modifier.padding(horizontal = 4.dp).size(width = 1.dp, height = 20.dp).background(p.line))
-                    list.groups.forEach { g ->
+                    chipGroups.forEach { g ->
                         FilterChip(
                             selected = group == g.id, onClick = { group = if (group == g.id) null else g.id },
                             label = { Text(g.name) },
@@ -220,7 +229,7 @@ fun IssuesScreen(
             val row: @Composable (Issue) -> Unit = { i ->
                 // A card with room to the screen's edges (16 dp, like the chips above it).
                 Box(Modifier.padding(horizontal = 16.dp, vertical = 4.dp).clip(RoundedCornerShape(12.dp)).border(0.5.dp, p.line, RoundedCornerShape(12.dp))) {
-                    IssueSwipeRow(i, list, enabled = !offline, onDone = { actions.done(i) }, onReopen = { actions.edit(i, mapOf("status" to "todo")) }) { editing = i.id }
+                    IssueSwipeRow(i, list, enabled = !offline, onDone = { actions.done(i) }, onReopen = { actions.edit(i, mapOf("status" to "todo")) }, onStatus = { s -> if (s == "done") actions.done(i) else actions.edit(i, mapOf("status" to s)) }) { editing = i.id }
                 }
             }
             if (simple) {
@@ -285,7 +294,11 @@ fun IssuesScreen(
                                 Modifier.fillMaxWidth().then(if (done) Modifier.clickable { openDone = !openDone } else Modifier).padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 6.dp),
                                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
-                                GroupGlyph(IssueRules.GroupBy.STATUS, when (l) { IssueRules.Lane.DONE -> "done"; IssueRules.Lane.BACKLOG -> "backlog"; else -> "todo" }, list)
+                                when (l) {
+                                    IssueRules.Lane.PEOPLE -> Icon(Icons.Filled.Person, null, tint = p.inkMuted, modifier = Modifier.size(14.dp))
+                                    IssueRules.Lane.BACKLOG -> StatusGlyph("backlog")
+                                    IssueRules.Lane.DONE -> StatusGlyph("done")
+                                }
                                 Text(IssueRules.laneName(l, view.who, team), style = MaterialTheme.typography.labelLarge, color = p.ink, fontWeight = FontWeight.SemiBold)
                                 Text("${if (done) items.size else all.size}", style = MaterialTheme.typography.labelLarge, color = p.inkFaint)
                                 if (done) Icon(if (openDone) Icons.Filled.KeyboardArrowDown else Icons.Filled.KeyboardArrowRight, if (openDone) tr("Hide done to-dos") else tr("Show done to-dos"), tint = p.inkFaint, modifier = Modifier.size(18.dp))
@@ -458,7 +471,7 @@ private fun Empty(text: String) {
 /** A row that a swipe to the right marks done (or opens again when it is closed). */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun IssueSwipeRow(i: Issue, list: IssueList, enabled: Boolean, onDone: () -> Unit, onReopen: () -> Unit, onClick: () -> Unit) {
+private fun IssueSwipeRow(i: Issue, list: IssueList, enabled: Boolean, onDone: () -> Unit, onReopen: () -> Unit, onStatus: (String) -> Unit, onClick: () -> Unit) {
     val p = LocalPalette.current
     val closed = IssueRules.closed(i)
     val state = rememberSwipeToDismissBoxState(confirmValueChange = { v ->
@@ -478,19 +491,36 @@ private fun IssueSwipeRow(i: Issue, list: IssueList, enabled: Boolean, onDone: (
             }
         },
     ) {
-        IssueRow(i, list, onClick)
+        IssueRow(i, list, onStatus = if (enabled) onStatus else null, onClick = onClick)
     }
 }
 
-/** One issue: priority, key and title; below who does it, the due date, labels and group. */
+/** One issue: its status circle (a tap picks the status, like Linear's phone app; the web's row has the same circle),
+ *  then the title; below the priority (when set), key, who does it, the due date, labels and group. */
 @Composable
-fun IssueRow(i: Issue, list: IssueList, onClick: () -> Unit) {
+fun IssueRow(i: Issue, list: IssueList, onStatus: ((String) -> Unit)? = null, onClick: () -> Unit) {
     val p = LocalPalette.current
     val closed = IssueRules.closed(i)
-    Row(Modifier.fillMaxWidth().background(p.surface).clickable(onClick = onClick).padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.Top) {
-        Box(Modifier.padding(top = 2.dp).size(18.dp), contentAlignment = Alignment.Center) { PriorityGlyph(i.priority) }
-        Spacer(Modifier.width(12.dp))
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+    var picking by remember { mutableStateOf(false) }
+    Row(Modifier.fillMaxWidth().background(p.surface).clickable(onClick = onClick).padding(horizontal = 4.dp, vertical = 2.dp), verticalAlignment = Alignment.Top) {
+        // A 44 dp target around the 18 dp circle.
+        Box(
+            Modifier.size(44.dp).then(if (onStatus != null) Modifier.clickable(onClickLabel = tr("Status")) { picking = true } else Modifier),
+            contentAlignment = Alignment.Center,
+        ) {
+            StatusGlyph(i.status, size = 18)
+            DropdownMenu(expanded = picking, onDismissRequest = { picking = false }) {
+                IssueRules.STATUSES.forEach { s ->
+                    DropdownMenuItem(
+                        text = { Text(IssueRules.name(s), fontWeight = if (s == i.status) FontWeight.SemiBold else null) },
+                        leadingIcon = { StatusGlyph(s, size = 16) },
+                        onClick = { picking = false; if (s != i.status) onStatus?.invoke(s) },
+                    )
+                }
+            }
+        }
+        Spacer(Modifier.width(4.dp))
+        Column(Modifier.weight(1f).padding(top = 10.dp, end = 12.dp, bottom = 10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
             Row(verticalAlignment = Alignment.Top) {
                 Text(
                     i.text, color = if (closed) p.inkFaint else p.ink, maxLines = 3, overflow = TextOverflow.Ellipsis,
@@ -498,7 +528,8 @@ fun IssueRow(i: Issue, list: IssueList, onClick: () -> Unit) {
                 )
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                // Linear's rows lead with the key.
+                // The priority only when one is set (the web's cards do the same); then Linear's key.
+                if (i.priority > 0) PriorityGlyph(i.priority)
                 Text(i.key, style = MaterialTheme.typography.labelSmall, color = p.inkFaint, maxLines = 1)
                 if (i.assignee != null || list.people.size > 1)
                     Text(IssueRules.assigneeName(i.assignee, list.me, list.people), style = MaterialTheme.typography.labelSmall, color = p.inkMuted)
@@ -563,7 +594,7 @@ fun StatusGlyph(status: String, size: Int = 14) {
     }
 }
 
-/** The web's priority icons: a red "!" square (urgent), three bars filled by priority, a dash (none). */
+/** The web's priority icons: a red "!" square (urgent), three bars filled by priority, three short dashes (none). */
 @Composable
 fun PriorityGlyph(priority: Int) {
     val p = LocalPalette.current
@@ -585,7 +616,11 @@ fun PriorityGlyph(priority: Int) {
                     drawRoundRect(if (n < filled) p.inkMuted else p.line, topLeft = Offset(n * (bw + s * 0.17f), s - h), size = Size(bw, h), cornerRadius = androidx.compose.ui.geometry.CornerRadius(bw * 0.3f))
                 }
             }
-            else -> drawLine(p.inkFaint, Offset(s * 0.15f, s / 2), Offset(s * 0.85f, s / 2), s * 0.12f)
+            // None: three short dashes, like the web and the iPhone (a lone dash read as "minus").
+            else -> for (n in 0 until 3) {
+                val x = s * (0.12f + 0.3f * n)
+                drawLine(p.inkFaint, Offset(x, s / 2), Offset(x + s * 0.16f, s / 2), s * 0.12f, cap = androidx.compose.ui.graphics.StrokeCap.Round)
+            }
         }
     }
 }

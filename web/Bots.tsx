@@ -11,7 +11,7 @@ import { api, type BotStats, type Task } from "./api.ts";
 import { quiet, record } from "./undo.ts";
 import { I } from "./icons.tsx";
 import { Avatar } from "./Team.tsx";
-import { Badge, Button, Card, Chip, Dot, IconButton, InfoTip, Progress, Segmented, Select } from "./ui.tsx";
+import { Badge, Button, Card, Chip, Count, Dot, IconButton, InfoTip, Progress, Segmented, Select, SidebarRow } from "./ui.tsx";
 import { Input } from "./components/ui/input.tsx";
 import { Textarea } from "./components/ui/textarea.tsx";
 import { Label } from "./components/ui/label.tsx";
@@ -345,7 +345,7 @@ export function BotsBoard({ bots: all, archived = [], now, onOpen, onHire, onSet
               spellCheck={false}
             />
             {botQuery && (
-              <IconButton size="xs" className="bots-filter-clear" label={tr("Clear filter")} onClick={() => setBotQuery("")}>
+              <IconButton size="sm" className="close-x bots-filter-clear" label={tr("Clear filter")} onClick={() => setBotQuery("")}>
                 <I.close />
               </IconButton>
             )}

@@ -248,6 +248,9 @@ class Api(private val pairing: Pairing) {
         if (seen["status"] == "304") return null to (seen["etag"] ?: etag)
         return json.decodeFromString(ListSerializer(TaskItem.serializer()), text) to seen["etag"]
     }
+    suspend fun slashCommands(id: String): List<dev.taskdesk.mobile.ChatHistory.Command> =
+        json.decodeFromString(send("/api/tasks/${enc(id)}?slash=1"))
+
     /** A notification may reference an archived task outside the pages loaded on this phone. */
     suspend fun task(id: String): TaskItem = json.decodeFromString(TaskItem.serializer(), send("/api/tasks/${enc(id)}"))
 
@@ -260,13 +263,20 @@ class Api(private val pairing: Pairing) {
     } catch (e: ApiException) {
         if (e.code == 404) null else throw e
     }
+    /** How the list sorts ("list" or "folders"), alone (POST /api/settings/sidebar-sort); the projects as saved. */
+    suspend fun setListSort(sort: String): dev.taskdesk.mobile.ProjectsInfo? =
+        json.decodeFromString(dev.taskdesk.mobile.ProjectsInfo.serializer(), send("/api/settings/sidebar-sort", "POST", mapOf("sort" to sort)))
     /** A project's chats of mine, archived ones too (GET /api/tasks?project=<id>). */
     suspend fun projectTasks(id: String): List<TaskItem> =
         json.decodeFromString(ListSerializer(TaskItem.serializer()), send("/api/tasks?project=" + enc(id)))
     /** Export as Markdown: the chat as the server renders it (GET /api/tasks/:id/export.md, web/exportmd.ts). */
     suspend fun exportMarkdown(id: String): String = send("/api/tasks/$id/export.md")
 
-    suspend fun events(id: String): List<ChatEvent> = json.decodeFromString(ListSerializer(ChatEvent.serializer()), send("/api/tasks/$id/events"))
+    suspend fun events(id: String, folded: Boolean = false): List<ChatEvent> =
+        json.decodeFromString(ListSerializer(ChatEvent.serializer()), send("/api/tasks/$id/events" + if (folded) "?folded=1" else ""))
+    /** The hidden events of one server-folded finished turn (loaded on demand when the user expands the fold). */
+    suspend fun foldEvents(id: String, fold: String): List<ChatEvent> =
+        json.decodeFromString(ListSerializer(ChatEvent.serializer()), send("/api/tasks/$id/events?fold=" + enc(fold)))
     suspend fun me(): Me = json.decodeFromString(Me.serializer(), send("/api/me"))
 
     suspend fun folders(): List<Folder> = json.decodeFromString(ListSerializer(Folder.serializer()), send("/api/folders"))
@@ -321,7 +331,12 @@ class Api(private val pairing: Pairing) {
     suspend fun favorites(): List<dev.taskdesk.mobile.ModelRows.Pick> = json.decodeFromString(FavoritesPage.serializer(), send("/api/settings/favorites")).favorites
     suspend fun setFavorites(list: List<dev.taskdesk.mobile.ModelRows.Pick>) { send("/api/settings/favorites", "POST", mapOf("favorites" to list.map { mapOf("provider" to it.provider, "model" to it.model) })) }
     /** Slow client: the server may ask each provider for its limits first (the iPhone waits 35 s too). */
-    suspend fun providers(): List<ProviderUsage> = json.decodeFromString(ProvidersPage.serializer(), sendRaw("/api/providers", "GET", null, slow = true)).providers
+    suspend fun providers(): List<ProviderUsage> = providersPage().providers
+    suspend fun providersPage(): ProvidersPage {
+        val raw = sendRaw("/api/providers", "GET", null, slow = true)
+        val page = json.decodeFromString(ProvidersPage.serializer(), raw)
+        return page.copy(inUse = dev.taskdesk.mobile.InUseState.of(json.parseToJsonElement(raw)))
+    }
     /** `refresh`: the server asks Claude for every account's numbers now instead of showing the last ones (Refresh). */
     suspend fun accounts(refresh: Boolean = false): List<AccountUsage> =
         json.decodeFromString(ListSerializer(AccountUsage.serializer()), sendRaw(if (refresh) "/api/accounts?refresh=1" else "/api/accounts", "GET", null, slow = refresh))
@@ -407,6 +422,8 @@ class Api(private val pairing: Pairing) {
     suspend fun clipboardPending(): Clip? = json.decodeFromString(ClipOne.serializer(), send("/api/clipboard")).clip
     suspend fun clipboard(id: String): Clip? = json.decodeFromString(ClipOne.serializer(), send("/api/clipboard/" + java.net.URLEncoder.encode(id, "UTF-8"))).clip
     suspend fun clipboardCopied(id: String) { send("/api/clipboard/" + java.net.URLEncoder.encode(id, "UTF-8") + "/copied", "POST", mapOf("on" to "android")) }
+    /** "Steps in the chat", the person's own setting (settings.ts); null: back to the default. Answers the mode in effect. */
+    suspend fun setChatSteps(mode: String?): String = json.decodeFromString(ChatStepsAnswer.serializer(), send("/api/settings/chat-steps", "POST", mapOf("mode" to mode))).effective
     suspend fun setVoice(on: Boolean): Boolean = json.decodeFromString(Switch.serializer(), send("/api/settings/voice", "POST", mapOf("on" to on))).on
     /** The UI language, the person's own setting on the server (settings.ts), the same one the web uses. */
     /** Settings › Profile › Your name (POST /api/settings/name {name}): what agents call the person; the saved name back. */
@@ -580,4 +597,5 @@ internal fun encode(v: Any?): JsonElement = when (v) {
     else -> JsonPrimitive(v.toString())
 }
 
+@kotlinx.serialization.Serializable internal data class ChatStepsAnswer(val effective: String = "fold")
 @kotlinx.serialization.Serializable internal data class FavoritesPage(val favorites: List<dev.taskdesk.mobile.ModelRows.Pick> = emptyList())

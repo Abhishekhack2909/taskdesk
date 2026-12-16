@@ -81,6 +81,7 @@ class CardActions(
     val stackClose: (stack: ChatEvent) -> Unit = {},
     /** A card's tickbox (Report to Taskdesk on a blocked-site card): the person's tap. */
     val tick: (ChatEvent, Boolean) -> Unit = { _, _ -> },
+    val openApproval: (ChatEvent) -> Unit = { card -> card.approval?.let { openUrl(it.url) } },
 )
 
 /** The open card folded to one line (Cards.cardFolded): the person sent something while it stays open, so their
@@ -102,7 +103,7 @@ fun FoldedOpenCard(text: String, onOpen: () -> Unit) {
 
 /** The raised card of the Mac app (Theme.swift raisedCard) with its head. */
 @Composable
-fun RaisedCard(title: String, strong: Boolean, modifier: Modifier = Modifier, icon: androidx.compose.ui.graphics.vector.ImageVector? = null, content: @Composable () -> Unit) {
+fun RaisedCard(title: String, strong: Boolean, modifier: Modifier = Modifier, icon: androidx.compose.ui.graphics.vector.ImageVector? = null, trailing: (@Composable () -> Unit)? = null, content: @Composable () -> Unit) {
     val p = LocalPalette.current
     Column(
         modifier.fillMaxWidth().background(p.surface, RoundedCornerShape(12.dp))
@@ -113,7 +114,8 @@ fun RaisedCard(title: String, strong: Boolean, modifier: Modifier = Modifier, ic
             if (icon != null) Box(Modifier.size(22.dp).background(p.bubble, androidx.compose.foundation.shape.CircleShape), contentAlignment = Alignment.Center) {
                 Icon(icon, null, tint = p.inkMuted, modifier = Modifier.size(14.dp))
             }
-            Text(title, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, color = if (strong) p.ink else p.inkMuted)
+            Text(title, modifier = if (trailing != null) Modifier.weight(1f) else Modifier, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, color = if (strong) p.ink else p.inkMuted)
+            trailing?.invoke()
         }
         content()
     }
@@ -203,7 +205,7 @@ fun OpenAskCard(card: ChatEvent, a: CardActions) {
             val clock = { ms: Double -> java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT).format(java.util.Date(ms.toLong())) }
             if (ap.gone()) Text(tr("The request expired at {time}. Pick New request below for a fresh one.", "time" to clock(ap.expires ?: ap.expired ?: 0.0)), style = MaterialTheme.typography.bodySmall, color = p.warn)
             else {
-                Button(onClick = { a.openUrl(ap.url) }) { Text(ap.label?.let { tr("Approve: {label}", "label" to it) } ?: tr("Open the approval page")) }
+                Button(onClick = { a.openApproval(card) }) { Text(ap.label?.let { tr("Approve: {label}", "label" to it) } ?: tr("Open the approval page")) }
                 ap.expires?.let { Text(tr("Valid until {time}.", "time" to clock(it)), style = MaterialTheme.typography.bodySmall, color = p.inkMuted) }
             }
         }
