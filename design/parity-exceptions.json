@@ -136,7 +136,7 @@
       "longClick"
     ],
     "decision": "Main interface review 2026-12-16, exc-touch / browser.long-press",
-    "review": "The optional Android chip long-press handler acts on groups. Browser stage gestures and desktop context clicks have not changed."
+    "review": "The Android chat split moved the message long-press handler into its own file without a change. Browser stage gestures and desktop context clicks have not changed."
   },
   "settings.passwords.bind-key": {
     "on": [
