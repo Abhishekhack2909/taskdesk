@@ -171,7 +171,6 @@ enum SettingsTree {
         static let later = "Later" // i18n-ignore
         static let scheduled = "Scheduled" // i18n-ignore
         static let todos = "To-dos" // i18n-ignore
-        static let bots = "Bots" // i18n-ignore
         static let links = "Links" // i18n-ignore
         static let openLinks = "Open links in" // i18n-ignore
         static let thisDevice = "This device" // i18n-ignore
@@ -182,7 +181,7 @@ enum SettingsTree {
         static let privacy = "Privacy policy" // i18n-ignore
         static let groups = [
             Group(title: "", rows: [language, developer, clipboard]),
-            Group(title: sidebar, rows: [later, scheduled, bots]),
+            Group(title: sidebar, rows: [later, scheduled]),
             Group(title: links, rows: [openLinks]),
             Group(title: thisDevice, rows: [fullWidth, haptics]),
             Group(title: help, rows: [welcomeTour, privacy]),

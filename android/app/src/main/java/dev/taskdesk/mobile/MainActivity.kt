@@ -309,7 +309,7 @@ class MainActivity : ComponentActivity() {
                 // Bots for the person (Show Bots and the server's flag): the Bots tab shows unless hidden on this device.
                 val botsOn = personal.botsOn(me?.caps?.bots)
                 val hiddenSections by SideHide.hidden.collectAsState()
-                val showBotsTab = botsOn && SideHide.isShown(hiddenSections, SideRow.BOTS)
+                val showBotsTab = botsOn
                 val showTodosTab = SideHide.isShown(hiddenSections, SideRow.TODOS)
                 val showLaterTile = SideHide.isShown(hiddenSections, SideRow.LATER)
                 val showScheduledTile = SideHide.isShown(hiddenSections, SideRow.SCHEDULED)

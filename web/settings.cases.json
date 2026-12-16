@@ -96,8 +96,7 @@
       ] },
       { "title": "Sidebar", "rows": [
         { "label": "Later" },
-        { "label": "Scheduled" },
-        { "label": "Bots" }
+        { "label": "Scheduled" }
       ] },
       { "title": "Links", "rows": [
         { "label": "Open links in", "on": ["web", "ios", "android"] }

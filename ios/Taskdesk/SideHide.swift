@@ -1,12 +1,11 @@
 import Foundation
 
 /// Navigation sections the person can hide on this device (Settings › App › Sidebar, matching web/sidehide.ts).
-/// Inbox is computer-only, so the phone apps configure Later, Scheduled, To-dos and Bots.
+/// Inbox is computer-only, so the phone apps configure Later, Scheduled and To-dos (Bots follow Settings › Chats › Show Bots).
 enum SideRow: String, CaseIterable, Identifiable {
     case later
     case scheduled
     case todos
-    case bots
 
     var id: String { rawValue }
 
@@ -20,7 +19,6 @@ enum SideRow: String, CaseIterable, Identifiable {
         case .later: return SettingsTree.App.later
         case .scheduled: return SettingsTree.App.scheduled
         case .todos: return SettingsTree.App.todos
-        case .bots: return SettingsTree.App.bots
         }
     }
 }

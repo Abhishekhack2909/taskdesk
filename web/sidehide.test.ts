@@ -11,7 +11,11 @@ test("readHidden: nothing, broken or unknown input hides nothing", () => {
 });
 
 test("readHidden: known rows once, in sidebar order", () => {
-  assert.deepEqual(readHidden('["bots","later","bots","x"]'), ["later", "bots"]);
+  assert.deepEqual(readHidden('["todos","later","todos","x"]'), ["later", "todos"]);
+});
+
+test("readHidden: a Bots hidden by an older version drops out (Bots follow Settings › Chats › Show Bots)", () => {
+  assert.deepEqual(readHidden('["bots","later"]'), ["later"]);
 });
 
 test("readHidden: an Inbox hidden by an older version drops out (its switch is the feature in Advanced)", () => {
@@ -19,12 +23,12 @@ test("readHidden: an Inbox hidden by an older version drops out (its switch is t
 });
 
 test("setHidden: hide and show again", () => {
-  const a = setHidden([], "bots", true);
-  assert.deepEqual(a, ["bots"]);
+  const a = setHidden([], "scheduled", true);
+  assert.deepEqual(a, ["scheduled"]);
   const b = setHidden(a, "later", true);
-  assert.deepEqual(b, ["later", "bots"]);
-  assert.deepEqual(setHidden(b, "later", true), ["later", "bots"]);
-  assert.deepEqual(setHidden(b, "bots", false), ["later"]);
+  assert.deepEqual(b, ["later", "scheduled"]);
+  assert.deepEqual(setHidden(b, "later", true), ["later", "scheduled"]);
+  assert.deepEqual(setHidden(b, "scheduled", false), ["later"]);
   assert.deepEqual(setHidden([], "todos", false), []);
 });
 

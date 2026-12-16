@@ -148,7 +148,7 @@ import { SidePane } from "./Side.tsx";
 import { clampShare, openTodoCount, readSide } from "./side.ts";
 import { withFace } from "./botface.ts";
 import { WORK_EVENT, type WorkEvent, type WorkTab } from "./WorkList.tsx";
-import { BotSettings, BotsBoard, BotsSide, BotTiles, companiesOf, unitsOf, TEMPLATES, type BotTemplate } from "./Bots.tsx";
+import { BotSettings, BotsBoard, BotTiles, companiesOf, unitsOf, TEMPLATES, type BotTemplate } from "./Bots.tsx";
 import { archivedBots, botsBehind } from "./botlist.ts";
 import type { BuildExtra } from "./HireBot.tsx";
 import { Badge, Button, CloseX, Dot, Empty, IconButton, Notice, Segmented, SkeletonRows, Kbd } from "./ui.tsx";
@@ -3213,7 +3213,8 @@ export function App() {
     [tasks, botPool, mp, who],
   );
   const botsNeedCount = activeBotTasks.filter((t) => needsYou(t)).length;
-  const botsMode = phone ? phoneTab === "bots" : sideMode === "bots";
+  // Bots off for the person (Settings › Chats › Show Bots, or the server's flag): the lists are chats only.
+  const botsMode = botsShown && (phone ? phoneTab === "bots" : sideMode === "bots");
   // The logo: the New task view (also closes any page).
   const goHome = () => {
     go({ page: "home" });
@@ -8427,22 +8428,6 @@ export function App() {
             listen={(!todosPage || (phone && phoneTab === "todos")) && !sideSplit}
           />}
         </div>
-        {false && !phone && botsShown && sideShown("bots") && (
-          <BotsSide
-            bots={myBots}
-            selected={selected}
-            board={botsBoard && !creating}
-            onBoard={showBoard}
-            onOpen={openBot}
-            onHire={() => setHire({})}
-            needMe={(b) => {
-              if (!(b.needsYou || b.stuck)) return false;
-              const t = tasks.find((x) => x.id === b.id);
-              const me = myId();
-              return !mp || !t || !me || needsPerson(t, me);
-            }}
-          />
-        )}
         {!phone && (
           <div className="seg-row">
             <Segmented
@@ -8463,16 +8448,18 @@ export function App() {
                     </>
                   ),
                 },
-                {
-                  value: "bots" as const,
-                  tip: `${tr("Bots")} · G B`,
-                  label: (
-                    <>
-                      <I.bot />
-                      {tr("Bots")}
-                    </>
-                  ),
-                },
+                ...(botsShown
+                  ? [{
+                      value: "bots" as const,
+                      tip: `${tr("Bots")} · G B`,
+                      label: (
+                        <>
+                          <I.bot />
+                          {tr("Bots")}
+                        </>
+                      ),
+                    }]
+                  : []),
               ]}
             />
             {botsMode ? <SideSort sidebar={{ ...sidebarSort, sort: botSort }} onChange={(x) => setBotSort(x.sort)} who={who} onWho={setWho} showWho={mp && !onlyMine} bots /> : <SideSort sidebar={sidebarSort} onChange={saveSidebar} who={who} onWho={setWho} showWho={mp && !onlyMine} />}
@@ -9033,13 +9020,15 @@ export function App() {
               </span>
               {tr("Chats")}
             </button>
-            <button type="button" className={phoneTab === "bots" ? "on" : ""} onClick={() => setPhoneTab("bots")}>
-              <span className="pt-icon">
-                <I.bot />
-                {loaded && botsNeedCount > 0 && <span className="pt-badge">{botsNeedCount}</span>}
-              </span>
-              {tr("Bots")}
-            </button>
+            {botsShown && (
+              <button type="button" className={phoneTab === "bots" ? "on" : ""} onClick={() => setPhoneTab("bots")}>
+                <span className="pt-icon">
+                  <I.bot />
+                  {loaded && botsNeedCount > 0 && <span className="pt-badge">{botsNeedCount}</span>}
+                </span>
+                {tr("Bots")}
+              </button>
+            )}
             <button type="button" className="pt-new" onClick={() => setCreating(true)} aria-label={tr("New chat")}>
               <span><I.plus /></span>
             </button>
