@@ -220,7 +220,7 @@ struct TaskListView: View {
         // A tab whose content went away (Bots turned off, or a section hidden on this device):
         // another tab instead of an empty one. One modifier, so this long chain stays quick for the type checker.
         .modifier(TabFallbacks(botsOn: showBotsTab, todosOn: showTodosTab, laterOn: sideShown(.later), scheduledOn: sideShown(.scheduled), tab: $tab, section: $section))
-        // Dismiss any active search bar on tab switch so its glass capsule cannot outlive the tab on iPhone Duo (#2712).
+        // Clear inline search when switching tabs.
         .onChange(of: tab) { _, _ in SearchReset.shared.clear() }
         .background { keyboardShortcuts }
         // The shortcut hint after a tap on a main action with a keyboard connected (PhoneKeys.swift).
@@ -229,7 +229,7 @@ struct TaskListView: View {
         // (`tabBarMinimizeBehavior`): on the closed iPhone Duo the bar lives in the side strip, and the shrunk bar left
         // two empty glass capsules under the reply box.
         .onChange(of: split) { _, on in
-            // Dismiss any active search bar across a Duo fold/unfold so its glass capsule is not left behind (#2712).
+            // Clear inline search across a Duo fold or unfold.
             SearchReset.shared.clear()
             // Folded or unfolded: the open Duo turns with the phone, the closed one stays upright (Orientation).
             Orientation.refresh()
@@ -1520,12 +1520,14 @@ struct TaskRow: View, Equatable {
     var offerFrom: String?
     /// The priority as of when the row was made (it ends with the clock), part of `==`.
     private let priority: Bool
+    private let searchQuery: String
 
-    init(task: TaskItem, owner: PersonItem? = nil, unread: Bool = false, offerFrom: String? = nil) {
+    init(task: TaskItem, owner: PersonItem? = nil, unread: Bool = false, offerFrom: String? = nil, searchQuery: String = "") {
         self.task = task
         self.owner = owner
         self.unread = unread
         self.offerFrom = offerFrom
+        self.searchQuery = searchQuery
         priority = task.isPriority
     }
 
@@ -1559,12 +1561,12 @@ struct TaskRow: View, Equatable {
             }
             if let offerFrom {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(title).font(.body.weight(unread ? .heavy : .semibold)).foregroundStyle(Palette.ink).lineLimit(1)
+                    Text(title, highlighting: searchQuery).font(.body.weight(unread ? .heavy : .semibold)).foregroundStyle(Palette.ink).lineLimit(1)
                     Text(tr("From {name} · take it over?", ["name": offerFrom]))
                         .font(.footnote.weight(.semibold)).foregroundStyle(Palette.info).lineLimit(1)
                 }
             } else {
-                Text(title).font(.body.weight(unread ? .heavy : .semibold)).foregroundStyle(Palette.ink).lineLimit(1)
+                Text(title, highlighting: searchQuery).font(.body.weight(unread ? .heavy : .semibold)).foregroundStyle(Palette.ink).lineLimit(1)
             }
             Spacer(minLength: 4)
             if task.priority?.until != nil { PriorityLeft(task: task) }
@@ -1928,6 +1930,7 @@ struct SafariView: UIViewControllerRepresentable {
 /// One Bot in the list: face, name, status line (its metric, else its state), the state dot and the spend.
 struct BotRow: View {
     let b: BotStats
+    var searchQuery = ""
     private var dot: DotTone { b.stuck != nil ? .bad : b.needsYou ? .info : b.working ? .ok : .muted }
     var body: some View {
         // The icon lines up with the name (first line), is never clipped and has no tile.
@@ -1936,7 +1939,7 @@ struct BotRow: View {
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 6) {
                     Dot(tone: dot)
-                    Text(b.bot.name).font(.subheadline.weight(.semibold)).foregroundStyle(Palette.ink).lineLimit(1)
+                    Text(b.bot.name, highlighting: searchQuery).font(.subheadline.weight(.semibold)).foregroundStyle(Palette.ink).lineLimit(1)
                 }
                 Text(b.isAssistant && b.stuck != nil ? b.stateText : b.bot.metric?.text ?? b.stateText).font(.footnote).foregroundStyle(Palette.inkMuted).lineLimit(1)
                 Text(b.isAssistant ? tr("In WhatsApp") : "\(b.levelText) · \(b.spendText)").font(.caption).foregroundStyle(Palette.inkFaint).lineLimit(1)

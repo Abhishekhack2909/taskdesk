@@ -95,6 +95,7 @@ import dev.taskdesk.mobile.TodoRules
 import dev.taskdesk.mobile.api.Issue
 import dev.taskdesk.mobile.api.IssueList
 import dev.taskdesk.mobile.api.TaskItem
+import dev.taskdesk.mobile.SearchMatch
 import androidx.compose.foundation.border
 import androidx.compose.ui.draw.clip
 import kotlinx.coroutines.delay
@@ -121,7 +122,7 @@ class IssueActions(
  * circle ticks it (struck through for 3 s, then down to a folded Done). Advanced: one list in sections by the
  * grouping, "Who does it" by default (I do it, Todo, Done folded; the web board's lanes), with Display. Like Linear's
  * phone app it has no board. Mine · Everyone only with several people, group chips
- * once groups exist, search. What agents do never shows (IssueRules.forPeople).
+ * search, and group filters once groups exist. What agents do never shows (IssueRules.forPeople).
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -145,10 +146,13 @@ fun IssuesScreen(
     val scope = rememberCoroutineScope()
     var more by remember { mutableStateOf(false) }
     var group by rememberSaveable { mutableStateOf<String?>(null) }
-    var query by rememberSaveable { mutableStateOf("") }
-    var searching by rememberSaveable { mutableStateOf(false) }
+    // Leaving the page clears the search (docs/search.md): kept only while the page is shown.
+    var query by remember { mutableStateOf("") }
+    val searching = SearchMatch.terms(query).isNotEmpty()
     var showOlder by rememberSaveable { mutableStateOf(false) }
     var openDone by rememberSaveable { mutableStateOf(false) }
+    val doneExpanded = openDone || searching
+    val toggleDone = if (searching) Modifier else Modifier.clickable { openDone = !openDone }
     var editing by remember { mutableStateOf<String?>(null) }
     var adding by remember { mutableStateOf(false) }
     var display by remember { mutableStateOf(false) }
@@ -160,7 +164,7 @@ fun IssuesScreen(
     // The group chips: under Mine with several people only the groups with a to-do of mine on screen, Done counted
     // while it shows (web/Issues.tsx `tabs`, IssueRules.mineGroupIds); else every group. A picked group whose chip is
     // gone falls back to All.
-    val mineIds = IssueRules.mineGroupIds(IssueRules.filter(list.issues, view.who, null, query, list.me, team, simple), view.who, list.me, team, simple,
+    val mineIds = IssueRules.mineGroupIds(list.issues, view.who, list.me, team, simple,
         windowMs = if (!simple && showOlder) Double.POSITIVE_INFINITY else doneMs)
     val chipGroups = list.groups.filter { mineIds?.contains(it.id) ?: true }
     LaunchedEffect(chipGroups.map { it.id }) { if (group != null && chipGroups.none { it.id == group }) group = null }
@@ -175,9 +179,6 @@ fun IssuesScreen(
                 actions = {
                     // Whose to-dos: the Chats list's filter menu (ShowWhoMenu), only with several people.
                     if (team) ShowWhoMenu(tr("Whose to-dos"), view.who == IssueRules.Who.ALL, { actions.view(view.copy(who = IssueRules.Who.MINE)) }, { actions.view(view.copy(who = IssueRules.Who.ALL)) })
-                    IconButton(onClick = { searching = !searching; if (!searching) query = "" }) {
-                        Icon(if (searching) Icons.Filled.Close else Icons.Filled.Search, if (searching) tr("Close the search") else tr("Search to-dos"))
-                    }
                     if (simple) {
                         // The simple list has no Display options: only the way to the advanced page (web: More ›).
                         Box {
@@ -201,17 +202,8 @@ fun IssuesScreen(
         },
     ) { pad ->
         Column(Modifier.padding(pad).fillMaxSize()) {
-            if (searching) {
-                TextField(
-                    value = query, onValueChange = { query = it }, singleLine = true,
-                    placeholder = { Text(tr("Search to-dos")) },
-                    leadingIcon = { Icon(Icons.Filled.Search, null) },
-                    trailingIcon = { if (query.isNotEmpty()) IconButton(onClick = { query = "" }) { Icon(Icons.Filled.Clear, tr("Clear")) } },
-                    shape = RoundedCornerShape(12.dp),
-                    colors = TextFieldDefaults.colors(focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent, focusedContainerColor = p.surfaceStrong, unfocusedContainerColor = p.surfaceStrong),
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
-                )
-            }
+            // The search, pinned above the list (docs/search.md, SearchField.kt).
+            SearchField(query, { query = it }, tr("Search to-dos"), Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
             // The groups (once there are any); whose to-dos is the filter menu in the top bar.
             if (chipGroups.isNotEmpty()) Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                 chipGroups.forEach { g ->
@@ -227,7 +219,7 @@ fun IssuesScreen(
             val row: @Composable (Issue) -> Unit = { i ->
                 // A card with room to the screen's edges (16 dp, like the chips above it).
                 Box(Modifier.padding(horizontal = 16.dp, vertical = 4.dp).clip(RoundedCornerShape(12.dp)).border(0.5.dp, p.line, RoundedCornerShape(12.dp))) {
-                    IssueSwipeRow(i, list, enabled = !offline, onDone = { actions.done(i) }, onReopen = { actions.edit(i, mapOf("status" to "todo")) }, onStatus = { s -> if (s == "done") actions.done(i) else actions.edit(i, mapOf("status" to s)) }) { editing = i.id }
+                    IssueSwipeRow(i, list, enabled = !offline, query = query, onDone = { actions.done(i) }, onReopen = { actions.edit(i, mapOf("status" to "todo")) }, onStatus = { s -> if (s == "done") actions.done(i) else actions.edit(i, mapOf("status" to s)) }) { editing = i.id }
                 }
             }
             if (simple) {
@@ -248,11 +240,13 @@ fun IssuesScreen(
                 val others = IssueRules.othersShown(shown, list.me)
                 val simpleRow: @Composable (Issue) -> Unit = { i ->
                     Box(Modifier.padding(horizontal = 16.dp, vertical = 4.dp).clip(RoundedCornerShape(12.dp)).border(0.5.dp, p.line, RoundedCornerShape(12.dp))) {
-                        SimpleIssueRow(i, list, ticked = IssueRules.closed(i) || i.id in justDone, showGroup = group == null, others = others, enabled = !offline, onTick = { check(i) }) { editing = i.id }
+                        SimpleIssueRow(i, list, ticked = IssueRules.closed(i) || i.id in justDone, showGroup = group == null, others = others, enabled = !offline, query = query, onTick = { check(i) }) { editing = i.id }
                     }
                 }
                 LazyColumn(Modifier.fillMaxSize()) {
-                    if (secs.isEmpty()) item("empty") { Empty(if (query.isNotBlank()) tr("No to-do matches.") else tr("Nothing to do.")) }
+                    if (secs.isEmpty() && (!searching || done.isEmpty())) item("empty") {
+                        if (searching) SearchEmpty(query, tr("to-dos"), { query = "" }) else Empty(tr("Nothing to do."))
+                    }
                     secs.forEach { (b, rows) ->
                         item("h-$b") {
                             Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -265,15 +259,15 @@ fun IssuesScreen(
                     if (done.isNotEmpty()) {
                         item("h-done") {
                             Row(
-                                Modifier.fillMaxWidth().clickable { openDone = !openDone }.padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 6.dp),
+                                Modifier.fillMaxWidth().then(toggleDone).padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 6.dp),
                                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
                                 Text(tr("Done"), style = MaterialTheme.typography.labelLarge, color = p.ink, fontWeight = FontWeight.SemiBold)
                                 Text("${done.size}", style = MaterialTheme.typography.labelLarge, color = p.inkFaint)
-                                Icon(if (openDone) Icons.Filled.KeyboardArrowDown else Icons.Filled.KeyboardArrowRight, if (openDone) tr("Hide done to-dos") else tr("Show done to-dos"), tint = p.inkFaint, modifier = Modifier.size(18.dp))
+                                if (!searching) Icon(if (openDone) Icons.Filled.KeyboardArrowDown else Icons.Filled.KeyboardArrowRight, if (openDone) tr("Hide done to-dos") else tr("Show done to-dos"), tint = p.inkFaint, modifier = Modifier.size(18.dp))
                             }
                         }
-                        if (openDone) items(done, key = { "done/${it.id}" }) { simpleRow(it) }
+                        if (doneExpanded) items(done, key = { "done/${it.id}" }) { simpleRow(it) }
                     }
                     item("end") { Spacer(Modifier.height(88.dp)) }
                 }
@@ -289,7 +283,7 @@ fun IssuesScreen(
                         val done = l == IssueRules.Lane.DONE
                         item("h-${l.name}") {
                             Row(
-                                Modifier.fillMaxWidth().then(if (done) Modifier.clickable { openDone = !openDone } else Modifier).padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 6.dp),
+                                Modifier.fillMaxWidth().then(if (done) toggleDone else Modifier).padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 6.dp),
                                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
                                 when (l) {
@@ -299,11 +293,13 @@ fun IssuesScreen(
                                 }
                                 Text(IssueRules.laneName(l, view.who, team), style = MaterialTheme.typography.labelLarge, color = p.ink, fontWeight = FontWeight.SemiBold)
                                 Text("${if (done) items.size else all.size}", style = MaterialTheme.typography.labelLarge, color = p.inkFaint)
-                                if (done) Icon(if (openDone) Icons.Filled.KeyboardArrowDown else Icons.Filled.KeyboardArrowRight, if (openDone) tr("Hide done to-dos") else tr("Show done to-dos"), tint = p.inkFaint, modifier = Modifier.size(18.dp))
+                                if (done && !searching) Icon(if (openDone) Icons.Filled.KeyboardArrowDown else Icons.Filled.KeyboardArrowRight, if (openDone) tr("Hide done to-dos") else tr("Show done to-dos"), tint = p.inkFaint, modifier = Modifier.size(18.dp))
                             }
                         }
-                        if (l == IssueRules.Lane.PEOPLE && all.isEmpty()) item("empty") { Empty(if (query.isNotBlank()) tr("No to-do matches.") else tr("Nothing to do.")) }
-                        if (!done || openDone) {
+                        if (l == IssueRules.Lane.PEOPLE && all.isEmpty() && (!searching || shown.isEmpty())) item("empty") {
+                            if (searching) SearchEmpty(query, tr("to-dos"), { query = "" }) else Empty(tr("Nothing to do."))
+                        }
+                        if (!done || doneExpanded) {
                             items(items, key = { "${l.name}/${it.id}" }) { row(it) }
                             if (done && all.size > items.size) item("older") {
                                 TextButton(onClick = { showOlder = true }, modifier = Modifier.padding(horizontal = 8.dp)) { Text(tr("Show {n} older", "n" to all.size - items.size), color = p.inkMuted) }
@@ -320,24 +316,25 @@ fun IssuesScreen(
                 val byStatus = view.groupBy == IssueRules.GroupBy.STATUS
                 val sections = IssueRules.groupIssues(shown.filter { IssueRules.recentEnough(it, windowMs = doneMs) }, view.groupBy, ctx, IssueRules.doneLast(cmp))
                 LazyColumn(Modifier.fillMaxSize()) {
-                    if (shown.none { !IssueRules.closed(it) }) item("empty") {
-                        Empty(if (query.isNotBlank()) tr("No to-do matches.") else if (team && view.who == IssueRules.Who.MINE) tr("Nothing for you to do.") else tr("Nothing to do."))
+                    if (if (searching) sections.isEmpty() else shown.none { !IssueRules.closed(it) }) item("empty") {
+                        if (searching) SearchEmpty(query, tr("to-dos"), { query = "" })
+                        else Empty(if (team && view.who == IssueRules.Who.MINE) tr("Nothing for you to do.") else tr("Nothing to do."))
                     }
                     sections.forEach { (s, rows) ->
                         val folds = byStatus && (s == "done" || s == "canceled")
                         if (view.groupBy != IssueRules.GroupBy.NONE) item("h-$s") {
                             Row(
-                                Modifier.fillMaxWidth().then(if (folds) Modifier.clickable { openDone = !openDone } else Modifier).padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 6.dp),
+                                Modifier.fillMaxWidth().then(if (folds) toggleDone else Modifier).padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 6.dp),
                                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
                                 GroupGlyph(view.groupBy, s, list)
                                 Text(IssueRules.groupName(view.groupBy, s, list), style = MaterialTheme.typography.labelLarge, color = p.ink, fontWeight = FontWeight.SemiBold)
                                 Text("${rows.size}", style = MaterialTheme.typography.labelLarge, color = p.inkFaint)
-                                if (folds) Icon(if (openDone) Icons.Filled.KeyboardArrowDown else Icons.Filled.KeyboardArrowRight, if (openDone) tr("Hide done to-dos") else tr("Show done to-dos"), tint = p.inkFaint, modifier = Modifier.size(18.dp))
+                                if (folds && !searching) Icon(if (openDone) Icons.Filled.KeyboardArrowDown else Icons.Filled.KeyboardArrowRight, if (openDone) tr("Hide done to-dos") else tr("Show done to-dos"), tint = p.inkFaint, modifier = Modifier.size(18.dp))
                             }
                         }
                         // A to-do with several labels is in each label's section, so keys carry the section.
-                        if (!folds || openDone) items(rows, key = { "$s/${it.id}" }) { row(it) }
+                        if (!folds || doneExpanded) items(rows, key = { "$s/${it.id}" }) { row(it) }
                     }
                     item("end") { Spacer(Modifier.height(88.dp)) }
                 }
@@ -375,7 +372,7 @@ fun IssuesScreen(
 /** One row of the simple list: a circle to tick, the title (struck through once ticked), the due date, the group
  *  (while all groups show) and who does it only when a to-do on screen is someone else's. */
 @Composable
-private fun SimpleIssueRow(i: Issue, list: IssueList, ticked: Boolean, showGroup: Boolean, others: Boolean, enabled: Boolean, onTick: () -> Unit, onClick: () -> Unit) {
+private fun SimpleIssueRow(i: Issue, list: IssueList, ticked: Boolean, showGroup: Boolean, others: Boolean, enabled: Boolean, query: String, onTick: () -> Unit, onClick: () -> Unit) {
     val p = LocalPalette.current
     val tickLabel = if (ticked) tr("Mark as not done") else tr("Mark as done")
     Row(Modifier.fillMaxWidth().background(p.surface).clickable(onClick = onClick).padding(start = 4.dp, end = 12.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -385,7 +382,7 @@ private fun SimpleIssueRow(i: Issue, list: IssueList, ticked: Boolean, showGroup
         ) { StatusGlyph(if (ticked) "done" else "todo", size = 20) }
         Column(Modifier.weight(1f).padding(vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
             Text(
-                i.text, color = if (ticked) p.inkFaint else p.ink, maxLines = 3, overflow = TextOverflow.Ellipsis,
+                highlighted(i.text, query, searchHitColor()), color = if (ticked) p.inkFaint else p.ink, maxLines = 3, overflow = TextOverflow.Ellipsis,
                 textDecoration = if (ticked) TextDecoration.LineThrough else null,
             )
             val g = if (showGroup) list.groups.firstOrNull { it.id == i.group } else null
@@ -469,7 +466,7 @@ private fun Empty(text: String) {
 /** A row that a swipe to the right marks done (or opens again when it is closed). */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun IssueSwipeRow(i: Issue, list: IssueList, enabled: Boolean, onDone: () -> Unit, onReopen: () -> Unit, onStatus: (String) -> Unit, onClick: () -> Unit) {
+private fun IssueSwipeRow(i: Issue, list: IssueList, enabled: Boolean, query: String, onDone: () -> Unit, onReopen: () -> Unit, onStatus: (String) -> Unit, onClick: () -> Unit) {
     val p = LocalPalette.current
     val closed = IssueRules.closed(i)
     val state = rememberSwipeToDismissBoxState(confirmValueChange = { v ->
@@ -489,14 +486,14 @@ private fun IssueSwipeRow(i: Issue, list: IssueList, enabled: Boolean, onDone: (
             }
         },
     ) {
-        IssueRow(i, list, onStatus = if (enabled) onStatus else null, onClick = onClick)
+        IssueRow(i, list, onStatus = if (enabled) onStatus else null, query = query, onClick = onClick)
     }
 }
 
 /** One issue: its status circle (a tap picks the status, like Linear's phone app; the web's row has the same circle),
  *  then the title; below the priority (when set), key, who does it, the due date, labels and group. */
 @Composable
-fun IssueRow(i: Issue, list: IssueList, onStatus: ((String) -> Unit)? = null, onClick: () -> Unit) {
+fun IssueRow(i: Issue, list: IssueList, onStatus: ((String) -> Unit)? = null, query: String = "", onClick: () -> Unit) {
     val p = LocalPalette.current
     val closed = IssueRules.closed(i)
     var picking by remember { mutableStateOf(false) }
@@ -521,7 +518,7 @@ fun IssueRow(i: Issue, list: IssueList, onStatus: ((String) -> Unit)? = null, on
         Column(Modifier.weight(1f).padding(top = 10.dp, end = 12.dp, bottom = 10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
             Row(verticalAlignment = Alignment.Top) {
                 Text(
-                    i.text, color = if (closed) p.inkFaint else p.ink, maxLines = 3, overflow = TextOverflow.Ellipsis,
+                    highlighted(i.text, query, searchHitColor()), color = if (closed) p.inkFaint else p.ink, maxLines = 3, overflow = TextOverflow.Ellipsis,
                     textDecoration = if (i.status == "canceled") TextDecoration.LineThrough else null,
                 )
             }

@@ -25,7 +25,8 @@ import { chatOf as storedChat, hasChat, liveEvent, loadedChats, olderOf, partSta
 import { applyDelta, chatLoadError, chatsToTrim, newerVersion, openChatToLoad, prependPage, reloadOnReconnect, trimChat } from "./chatload.ts";
 import { CHAT_CAP, CHAT_PAGE, CHAT_TAIL } from "./chattail.ts";
 import { reportError } from "./errors.ts";
-import { OPEN_FIND, fold } from "./find.ts";
+import { OPEN_FIND } from "./find.ts";
+import { terms } from "./search.ts";
 import { TO_NEWEST } from "./ChatScroll.tsx";
 import { hasPr, prQuery } from "./prs.ts";
 import { askArchive, foundInArchive, taskMatches, type ArchiveFound } from "./tasksearch.ts";
@@ -147,7 +148,7 @@ import { WORK_EVENT, type WorkEvent, type WorkTab } from "./WorkList.tsx";
 import { BotSettings, BotsBoard, BotsSide, BotTiles, companiesOf, unitsOf, TEMPLATES, type BotTemplate } from "./Bots.tsx";
 import { archivedBots, botsBehind } from "./botlist.ts";
 import type { BuildExtra } from "./HireBot.tsx";
-import { Badge, Button, CloseX, Count, Dot, Empty, IconButton, Notice, Segmented, Select, SetRowsSkeleton, SidebarRow, StatusMark, Kbd } from "./ui.tsx";
+import { Badge, Button, CloseX, Count, Dot, Empty, Highlight, IconButton, Notice, SearchEmpty, SearchField, Segmented, Select, SetRowsSkeleton, SidebarRow, StatusMark, Kbd } from "./ui.tsx";
 import { ChatSkeleton, SidebarDrawersSkeleton, SidebarTasksSkeleton } from "./skeletons.tsx";
 import { CHAT_STEPS, chatStepsMode, chatStepsOf, type ChatSteps } from "./turnfold.ts";
 import { Input } from "./components/ui/input.tsx";
@@ -2993,12 +2994,12 @@ export function App() {
   // What the service found in the archive for the search box's text (below).
   const [archiveFound, setArchiveFound] = useState<ArchiveFound>({ q: "", ids: new Set() });
   const byTab = useMemo(() => {
-    const q = fold(query.trim()); // a Turkish İ or ı counts as i, as in ⌘F (find.ts)
+    const searching = terms(query).length > 0;
     const pr = prQuery(query.trim().toLowerCase()); // "#123", "repo#123", a PR link (web/prs.ts)
     const match = (t: Task) =>
-      !q ||
+      !searching ||
       foundInArchive(t, query, archiveFound) ||
-      taskMatches(t, q) ||
+      taskMatches(t, query) ||
       (!!pr && hasPr(t.prs, pr));
     // Newest in its list on top; a task keeps its place while it stays in a list (viewAt, server store.ts).
     const sort = (a: Task, b: Task) => (b.viewAt ?? b.updatedAt) - (a.viewAt ?? a.updatedAt);
@@ -3015,9 +3016,9 @@ export function App() {
       // A Bot lives in the Bots section; between its wake-ups it leaves Workflows. Whenever it needs the person (a card,
       // a result, a problem) it shows in Needs you like every task (web/Bots.tsx).
       // A Bot handed over to me stays listed: it waits on top until I take it over (web/takeover.ts).
-      if (!q && botAway(t, v, !!getCaps().bots) && !offeredToMe(t, myId())) continue;
+      if (!searching && botAway(t, v, !!getCaps().bots) && !offeredToMe(t, myId())) continue;
       // The nightly care task has no row in Needs you or Working while it has nothing for the person (Scheduled keeps it).
-      if (!q && quietAway(t, v)) continue;
+      if (!searching && quietAway(t, v)) continue;
       out[v].push(t);
     }
     for (const v of Object.keys(out) as View[]) out[v].sort(sort);
@@ -6610,8 +6611,6 @@ export function App() {
         else if (placesOpen) setPlacesOpen(false);
         else if (LIST_PAGES.has(routeRef.current.page) && !document.querySelector(".scrim")) closePage(routeRef.current.page);
         else if (taskModel) setTaskModel(false);
-        else if (document.activeElement === searchRef.current && query)
-          setQuery("");
         // The side chat in the side panel has the input (chatowner.ts): Esc acts on its own reply box.
         else if (sideOwns() && sideComposingRef.current && !window.dispatchEvent(new Event(DROP_QUOTE, { cancelable: true })))
           return;
@@ -8160,7 +8159,7 @@ export function App() {
                   <I.zap />
                 </span>
               )}
-              {title}
+              <Highlight text={title} query={query} />
               {isPriority(t, now) && priorityLeft(t, now) && <span className="srow-prio-left">{priorityLeft(t, now)}</span>}
             </span>
             {(() => {
@@ -8437,36 +8436,15 @@ export function App() {
               aria-keyshortcuts={ariaKeys("C")}
             />
           )}
-          {/* A click anywhere on the row (the icon, the key) puts the cursor in the field, as the old <label> did. */}
-          <div className={`side-item search ${query ? "on" : ""}`} onMouseDown={(e) => e.target === e.currentTarget || !(e.target as Element).closest("button, input") ? (e.preventDefault(), searchRef.current?.focus()) : undefined}>
-            <I.search />
-            <Input
-              bare
-              ref={searchRef}
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder={tr("Search")}
-              aria-label={tr("Search chats")}
-              aria-keyshortcuts={ariaKeys("/")}
-              spellCheck={false}
-            />
-            {query ? (
-              <IconButton
-                size="sm"
-                className="close-x search-clear"
-                label={tr("Clear search")}
-                tip={tr("Clear search · esc")}
-                onClick={() => {
-                  setQuery("");
-                  searchRef.current?.focus();
-                }}
-              >
-                <I.close />
-              </IconButton>
-            ) : (
-              <Kbd hint>/</Kbd>
-            )}
-          </div>
+          <SearchField
+            className="side-search"
+            size="sm"
+            ref={searchRef}
+            value={query}
+            onChange={setQuery}
+            placeholder={tr(phone && tab === "archived" ? "Search archived chats" : "Search chats")}
+            shortcut="/"
+          />
           {TABS.map((t, i) => {
             // Later and Workflows show only when they hold a task (or are open); G R / G F reach them always.
             const rows = !phone && t.id === "workflows" ? flowTasks : byTab[t.id];
@@ -8872,9 +8850,12 @@ export function App() {
               })()
             )
           ) : sidebarRows.length === 0 ? (
-            <Empty className="side-empty">
-              {query ? tr("No chat here matches “{q}”.", { q: query.trim() }) : tr(EMPTY[listTab][0])}
-            </Empty>
+            query.trim() ? (
+              <SearchEmpty className="side-empty" query={query} things={tr("chats")} onClear={() => {
+                setQuery("");
+                searchRef.current?.focus();
+              }} />
+            ) : <Empty className="side-empty">{tr(EMPTY[listTab][0])}</Empty>
           ) : folderSort && !query.trim() ? (
             // Projects: a folder heading per project (the groups are projects too), folded per device like the Bots'.
             (() => {

@@ -3221,10 +3221,16 @@ private struct HistorySearch: View {
     @State private var query = ""
     var body: some View {
         NavigationStack {
-            List(tasks.filter { query.isEmpty || $0.title.localizedCaseInsensitiveContains(query) }) { task in
-                Button(task.title) { dismiss(); open(task.id) }
+            let found = SearchMatch.filter(tasks, query) { [$0.rowTitle, $0.cwd] }
+            List {
+                ForEach(found) { task in
+                    Button { dismiss(); open(task.id) } label: { Text(task.rowTitle, highlighting: query) }
+                }
+                if found.isEmpty && !SearchMatch.terms(query).isEmpty {
+                    SearchEmptyView(query: query, things: tr("chats")) { query = "" }
+                }
             }
-            .searchable(text: $query)
+            .pinnedSearch($query, prompt: tr("Search chats"))
             .navigationTitle(tr("Chats"))
         }
     }

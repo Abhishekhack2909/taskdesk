@@ -223,13 +223,8 @@ object IssueRules {
     fun doneWindowOf(v: String?): String = DONE_WINDOWS.firstOrNull { it.id == v }?.id ?: DEFAULT_DONE_WINDOW
     fun doneWindowMs(v: String?): Double = DONE_WINDOWS.first { it.id == doneWindowOf(v) }.ms
 
-    /** Search (web/issues.ts matches): every word must be in the key, the title, the notes or a label. */
-    fun matches(i: Issue, q: String): Boolean {
-        val words = q.lowercase().split(Regex("\\s+")).filter { it.isNotEmpty() }
-        if (words.isEmpty()) return true
-        val hay = "${i.key} ${i.text} ${i.notes.orEmpty()} ${i.labels.joinToString(" ")}".lowercase()
-        return words.all { hay.contains(it) }
-    }
+    /** Search (SearchMatch, docs/search.md): every term in the title, the key, the notes or a label, in any order. */
+    fun matches(i: Issue, q: String): Boolean = SearchMatch.matches(listOf(i.text, i.key, i.notes) + i.labels, q)
 
     /** Whether a to-do shows on the To-dos tab at all: never the issues agents do (web/issues.ts forPeople). */
     fun forPeople(i: Issue) = i.assignee != "agent"

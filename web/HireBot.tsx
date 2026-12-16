@@ -18,13 +18,13 @@ import type { HireChosen } from "./botdir.ts";
 import { AUTO_FOLDER, FolderPicker } from "./NewSession.tsx";
 import { folderName, tildify } from "./md.tsx";
 import { t, useT, useTN } from "./i18n.ts";
-import { Badge, Button, Card, IconButton } from "./ui.tsx";
+import { Badge, Button, Card, Highlight, IconButton, SearchEmpty, SearchField } from "./ui.tsx";
 import { Button as UiButton } from "./components/ui/button.tsx";
-import { Input } from "./components/ui/input.tsx";
 import { Textarea } from "./components/ui/textarea.tsx";
 import { Label } from "./components/ui/label.tsx";
 import { Popover, PopoverContent, PopoverTrigger } from "./components/ui/popover.tsx";
 import { inOverlay } from "./typing.ts";
+import { matches, rankBy } from "./search.ts";
 
 /** Where the Bot works; a field left out: the Bot picks it (company and team only when clear, the folder: its own). */
 export type Details = { company?: string; unit?: string; cwd?: string };
@@ -35,7 +35,11 @@ type OnBuild = (want: string, start: BotTemplate | undefined, extra: BuildExtra)
 
 /** A template's usual setup in words; the Bot suggests it in its first card. */
 const meta = (b: BotTemplate) => `${t(b.wake)} · ${t(LEVELS[b.level])}${b.budget ? ` · ${t("${n}/mo", { n: b.budget })}` : ""}`;
-const POPULAR = TEMPLATES.filter((t) => t.popular);
+const TEMPLATE_GROUPS = [
+  ["Popular", TEMPLATES.filter((t) => t.popular)] as const,
+  ...AREAS.map((a) => [a, TEMPLATES.filter((t) => t.area === a && !t.popular)] as const),
+];
+type TemplateGroups = typeof TEMPLATE_GROUPS;
 /** Wide enough for the list next to the editor. Narrow windows and the phone get the two steps. */
 const WIDE = "(min-width: 1180px)";
 
@@ -55,6 +59,11 @@ export function HireBot({ start, companies, units, onClose, onBuild }: { start?:
   const wide = useWide();
   const need = useNeeds();
   const [tpl, setTpl] = useState<BotTemplate | undefined>(start);
+  const [query, setQuery] = useState("");
+  const groups = TEMPLATE_GROUPS.map(([a, templates]) => [a, rankBy(templates, query, (t) => [
+    tr(t.name), t.name, t.area, t.tagline, t.job, tr(t.area), tr(t.tagline), tr(t.job),
+  ])] as const);
+  const noTemplates = groups.every(([, templates]) => templates.length === 0);
   // Two steps (narrow): the list until something is chosen (Blank Bot or a template). A template from All Bots starts chosen.
   const [chosen, setChosen] = useState(!!start);
   // A template's job shows in the person's language: it is their words to change (the Bot reads them as they are).
@@ -102,7 +111,7 @@ export function HireBot({ start, companies, units, onClose, onBuild }: { start?:
       setBusy(false);
     }
   };
-  const list = useMemo(() => [undefined, ...POPULAR, ...AREAS.flatMap((a) => TEMPLATES.filter((t) => t.area === a && !t.popular))], []);
+  const list = [undefined, ...groups.flatMap(([, templates]) => templates)];
   // The first step's Blank Bot has the focus, so ↵ starts blank and Tab walks the templates.
   const blankRef = useRef<HTMLButtonElement>(null);
   useEffect(() => {
@@ -118,7 +127,7 @@ export function HireBot({ start, companies, units, onClose, onBuild }: { start?:
     const on = (e: KeyboardEvent) => {
       const k = keys.current;
       // An open company or team popover closes itself on Esc (Radix), the focus back on its pill.
-      if (e.key === "Escape" && inOverlay(e)) return;
+      if (e.key === "Escape" && (inOverlay(e) || (e.target instanceof HTMLInputElement && e.target.type === "search"))) return;
       if (e.key === "Escape") {
         e.preventDefault();
         e.stopImmediatePropagation();
@@ -207,7 +216,7 @@ export function HireBot({ start, companies, units, onClose, onBuild }: { start?:
     </div>
   );
 
-  if (wide) return <Catalog tpl={tpl} pick={pick} need={need} onClose={onClose}>{editor}</Catalog>;
+  if (wide) return <Catalog tpl={tpl} pick={pick} need={need} onClose={onClose} groups={groups} query={query} setQuery={setQuery} noTemplates={noTemplates}>{editor}</Catalog>;
   if (!chosen)
     return (
       <Page title={tr("Hire a Bot")} lede={tr("A Bot is a teammate with a standing job: it wakes up on its own and asks you only when it must. Start blank, or from a ready-made Bot you can adjust.")} onBack={onClose} className="bot-page hire-wide">
@@ -223,7 +232,9 @@ export function HireBot({ start, companies, units, onClose, onBuild }: { start?:
           <b>{tr("Templates")}</b>
           <span>{tr("Ready-made Bots. Pick one, then change anything before you create it.")}</span>
         </div>
-        {[["Popular", POPULAR] as const, ...AREAS.map((a) => [a, TEMPLATES.filter((t) => t.area === a && !t.popular)] as const)].map(([a, ts]) =>
+        <SearchField size="sm" className="hire-template-search" value={query} onChange={setQuery} placeholder={tr("Search templates")} />
+        {noTemplates && <SearchEmpty query={query} things={tr("templates")} onClear={() => setQuery("")} />}
+        {groups.map(([a, ts]) =>
           ts.length ? (
             <section key={a} className="hire-area">
               <h3 className="hire-h3">{tr(a)}</h3>
@@ -232,8 +243,8 @@ export function HireBot({ start, companies, units, onClose, onBuild }: { start?:
                   <Card size="sm" key={t.id} className="hire-card" onClick={() => pick(t)}>
                     <span className="hire-card-face"><BotFace face={t.face} /></span>
                     <span className="hire-card-main">
-                      <b>{tr(t.name)}</b>
-                      <span className="hire-card-tag">{tr(t.tagline)}</span>
+                      <b><Highlight text={tr(t.name)} query={query} /></b>
+                      <span className="hire-card-tag"><Highlight text={tr(t.tagline)} query={query} /></span>
                       <NeedBadge t={t} need={need} />
                     </span>
                   </Card>
@@ -255,17 +266,13 @@ export function HireBot({ start, companies, units, onClose, onBuild }: { start?:
 }
 
 /** Wide: the template list on the left (Blank Bot, Popular, then by area), the editor on the right. */
-function Catalog({ tpl, pick, need, onClose, children }: { tpl?: BotTemplate; pick: (t?: BotTemplate) => void; need: NeedState; onClose: () => void; children: ReactNode }) {
+function Catalog({ tpl, pick, need, onClose, groups, query, setQuery, noTemplates, children }: { tpl?: BotTemplate; pick: (t?: BotTemplate) => void; need: NeedState; onClose: () => void; groups: TemplateGroups; query: string; setQuery: (q: string) => void; noTemplates: boolean; children: ReactNode }) {
   const tr = useT();
-  const [q, setQ] = useState("");
-  const hit = (t: BotTemplate) => !q || `${t.name} ${t.area} ${t.tagline} ${t.job} ${tr(t.name)} ${tr(t.area)} ${tr(t.tagline)} ${tr(t.job)}`.toLowerCase().includes(q.toLowerCase());
-  const groups = [["Popular", POPULAR.filter(hit)] as const, ...AREAS.map((a) => [a, TEMPLATES.filter((t) => t.area === a && !t.popular && hit(t))] as const)];
-  const none = groups.every(([, ts]) => !ts.length);
   return (
     <Page title={tr("Hire a Bot")} lede={tr("A Bot is a teammate with a standing job: it wakes up on its own and asks you only when it must. Start blank, or pick a ready-made Bot on the left and change anything.")} onBack={onClose} className="bot-page hire-wider">
       <div className="hire-split">
         <aside className="hire-list" aria-label={tr("Templates")}>
-          <Input className="hire-search" value={q} onChange={(e) => setQ(e.target.value)} placeholder={tr("Search templates")} aria-label={tr("Search templates")} />
+          <SearchField size="sm" className="hire-template-search" value={query} onChange={setQuery} placeholder={tr("Search templates")} />
           <button type="button" className={`hire-item${!tpl ? " on" : ""}`} onClick={() => pick()} data-tip={tr("⌥↑ ⌥↓ move through the list")}>
             <I.sparkle /> <span className="hire-item-name">{tr("Blank Bot")}</span>
           </button>
@@ -275,14 +282,14 @@ function Catalog({ tpl, pick, need, onClose, children }: { tpl?: BotTemplate; pi
                 <small className="hire-list-sub">{tr(a)}</small>
                 {ts.map((t) => (
                   <button type="button" key={t.id} className={`hire-item${tpl?.id === t.id ? " on" : ""}`} onClick={() => pick(t)} title={tr(t.tagline)}>
-                    <span className="hire-item-face"><BotFace face={t.face} /></span> <span className="hire-item-name">{tr(t.name)}</span>
+                    <span className="hire-item-face"><BotFace face={t.face} /></span> <span className="hire-item-name"><Highlight text={tr(t.name)} query={query} /></span>
                     <NeedBadge t={t} need={need} short />
                   </button>
                 ))}
               </div>
             ) : null,
           )}
-          {none && <p className="hire-none">{tr("No template fits. Start with Blank Bot and describe it.")}</p>}
+          {noTemplates && <SearchEmpty query={query} things={tr("templates")} onClear={() => setQuery("")} />}
         </aside>
         {children}
       </div>
@@ -426,8 +433,8 @@ function ChoosePicker({ what, current, autoHint, sections, newHint, onPick }: { 
   type Row = { value?: string; section: string; typed?: boolean };
   const rows: Row[] = [
     ...(q.trim() && !all.some((x) => x.toLowerCase() === needle) ? [{ value: q.trim().replace(/\s*\/\s*/g, " / "), section: "", typed: true }] : []),
-    ...(!needle || "automatic".includes(needle) || tr("Automatic").toLowerCase().includes(needle) ? [{ value: undefined, section: "" }] : []),
-    ...sections.flatMap((s) => s.items.filter((x) => !needle || x.toLowerCase().includes(needle) || (x === "Personal" && tr(x).toLowerCase().includes(needle))).map((x) => ({ value: x, section: s.title }))),
+    ...(matches(["Automatic", tr("Automatic")], q) ? [{ value: undefined, section: "" }] : []),
+    ...sections.flatMap((s) => rankBy(s.items, q, (x) => x === "Personal" ? [tr("Personal"), x] : x).map((x) => ({ value: x, section: s.title }))),
   ];
   useEffect(() => setActive(0), [q]);
   useEffect(() => {
@@ -436,14 +443,11 @@ function ChoosePicker({ what, current, autoHint, sections, newHint, onPick }: { 
   let last = "";
   return (
     <>
-      <Input
-        bare
-        className="pick-search"
-        aria-label={what === "company" ? tr("Search, or type a new company") : tr("Search, or type a new team")}
+      <SearchField
+        className="hire-template-search"
         placeholder={what === "company" ? tr("Search, or type a new company") : tr("Search, or type a new team")}
         value={q}
-        spellCheck={false}
-        onChange={(e) => setQ(e.target.value)}
+        onChange={setQ}
         onKeyDown={(e) => {
           if (e.key === "ArrowDown") {
             e.preventDefault();
@@ -468,7 +472,7 @@ function ChoosePicker({ what, current, autoHint, sections, newHint, onPick }: { 
               {head && <div className="pick-section">{head}</div>}
               <button type="button" className={`pick-row ${i === active ? "on" : ""}`} onMouseEnter={() => setActive(i)} onClick={() => onPick(r.value)}>
                 {r.typed ? <I.plus /> : null}
-                <span className="pick-name">{r.typed ? tr("Use “{name}”", { name: r.value ?? "" }) : r.value === "Personal" ? tr("Personal") : r.value ?? tr("Automatic")}</span>
+                <span className="pick-name">{r.typed ? tr("Use “{name}”", { name: r.value ?? "" }) : <Highlight text={r.value === "Personal" ? tr("Personal") : r.value ?? tr("Automatic")} query={q} />}</span>
                 <span className="pick-path">{r.typed ? newHint ?? (what === "company" ? tr("A new company") : tr("A new team")) : r.value === undefined ? autoHint : ""}</span>
                 {r.value === current && !r.typed && (
                   <span className="pick-check">

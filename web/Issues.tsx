@@ -15,9 +15,10 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState, type DragEven
 import { agoText } from "./ago.ts";
 import { api, nowText, type Issue, type IssueFields, type IssueGroup, type IssueList, type IssueStatus, type Task } from "./api.ts";
 import { fold, hasFolded } from "./find.ts";
+import { terms } from "./search.ts";
 import { I } from "./icons.tsx";
 import { ShowWho } from "./SideSort.tsx";
-import { Badge, Button, Chip, Dot, Empty, IconButton, Segmented, Select, Kbd } from "./ui.tsx";
+import { Badge, Button, Chip, Dot, Empty, Highlight, IconButton, SearchEmpty, SearchField, Segmented, Select, Kbd } from "./ui.tsx";
 import { IssuesSkeleton } from "./skeletons.tsx";
 import { Button as UiButton } from "./components/ui/button.tsx";
 import { Input } from "./components/ui/input.tsx";
@@ -439,8 +440,8 @@ export function IssuesPage({ tasks, multi, onOpenTask, flash, onBack, side = fal
     return t && t.status !== "archived" ? t : undefined;
   };
 
-  // Build Mine's tabs before applying the group filter so sibling groups stay reachable.
-  const scoped = useMemo(() => (data?.issues ?? []).filter((i) => shownFor(i, who, me, team, simple) && matches(i, q)), [data, who, me, team, simple, q]);
+  // Build Mine's tabs before filtering the list so a search stays in the selected group.
+  const scoped = useMemo(() => (data?.issues ?? []).filter((i) => shownFor(i, who, me, team, simple)), [data, who, me, team, simple]);
   const showOlder = !simple && view === "board" && allDone;
   const mineGroups = useMemo(() => mineGroupIds(scoped, who, me, team, simple, Date.now(), showOlder ? Infinity : doneWindowMs(doneWindow)), [team, who, me, simple, scoped, showOlder, doneWindow]);
   const tabs = useMemo(() => mineGroups ? groups.filter((g) => mineGroups.has(g.id)) : groups, [groups, mineGroups]);
@@ -448,7 +449,7 @@ export function IssuesPage({ tasks, multi, onOpenTask, flash, onBack, side = fal
   useEffect(() => {
     if (data && group !== "all" && !(group === "none" ? noGroup : tabs.some((g) => g.id === group))) setGroup("all");
   }, [data, group, tabs, noGroup]);
-  const shown = useMemo(() => group === "all" ? scoped : scoped.filter((i) => (i.group || "none") === group), [scoped, group]);
+  const shown = useMemo(() => scoped.filter((i) => (group === "all" || (i.group || "none") === group) && matches(i, q)), [scoped, group, q]);
   const shownLanes = useMemo(() => LANES.filter((l) => boardLaneIds(who, team).includes(l.id)), [who, team]);
   // The board's lanes, in order.
   const lanes = useMemo(() => {
@@ -523,8 +524,9 @@ export function IssuesPage({ tasks, multi, onOpenTask, flash, onBack, side = fal
     return dueSections(shown.filter((i) => !closedOf(i) || keep.has(i.id)).map((i) => (keep.has(i.id) ? { ...i, status: "todo" as const } : i)));
   }, [shown, justDone]);
   const simpleDone = useMemo(() => shown.filter((i) => closedOf(i) && !justDone.includes(i.id) && recentDone(i)).sort(byDone), [shown, justDone, doneWindow]);
-  const doneKey = "simple:done";
-  const doneShut = folded[doneKey] !== false;
+  const searching = terms(q).length > 0;
+  const doneKey = searching ? "simple:search:done" : "simple:done";
+  const doneShut = folded[doneKey] ?? !searching;
 
   // The order J/K walks: what is on screen, top to bottom, column by column.
   const colKey = (id: string) => `${boardBy}:${id}`;
@@ -618,6 +620,7 @@ export function IssuesPage({ tasks, multi, onOpenTask, flash, onBack, side = fal
         e.stopImmediatePropagation();
       };
       if (e.key === "Escape") {
+        if (e.target === searchRef.current) return;
         if (typing()) {
           if (document.activeElement?.closest(".is-inline-add")) {
             take();
@@ -773,7 +776,7 @@ export function IssuesPage({ tasks, multi, onOpenTask, flash, onBack, side = fal
           {i.priority > 0 && shows("priority") && <PriorityIcon p={i.priority} />}
           {shows("assignee") && <Avatar who={i.assignee} people={people} task={t} />}
         </div>
-        <div className="is-card-title">{i.text}</div>
+        <div className="is-card-title"><Highlight text={i.text} query={q} /></div>
         {i.assignee === "agent" && t && i.status !== "done" && (
           <div className="is-card-now">
             <AgentState task={t} />
@@ -980,7 +983,9 @@ export function IssuesPage({ tasks, multi, onOpenTask, flash, onBack, side = fal
       })}
     </div>
   );
-  const board = lanesBoard ? laneBoard : colBoard;
+  const board = terms(q).length > 0 && !shown.length
+    ? <SearchEmpty query={q} things={tr("to-dos")} onClear={() => { setQ(""); searchRef.current?.focus(); }} />
+    : lanesBoard ? laneBoard : colBoard;
 
   const row = (i: Issue) => {
     const g = groupOf(i.group);
@@ -1012,7 +1017,7 @@ export function IssuesPage({ tasks, multi, onOpenTask, flash, onBack, side = fal
             </DropdownMenuContent>
           </DropdownMenu>
         )}
-        <span className="is-row-title">{i.text}</span>
+        <span className="is-row-title"><Highlight text={i.text} query={q} /></span>
         {i.assignee === "agent" && t && i.status !== "done" && <AgentState task={t} />}
         <span className="is-row-meta">
           {i.priority > 0 && shows("priority") && <PriorityIcon p={i.priority} />}
@@ -1083,7 +1088,7 @@ export function IssuesPage({ tasks, multi, onOpenTask, flash, onBack, side = fal
     <div className="is-list">
       {quick}
       {sections.map(section)}
-      {!shown.length && data && <Empty page boxed>{q ? tr("Nothing matches “{q}”.", { q }) : tr("Nothing here yet. Add a to-do above.")}</Empty>}
+      {!shown.length && data && (q.trim() ? <SearchEmpty page boxed query={q} things={tr("to-dos")} onClear={() => setQ("")} /> : <Empty page boxed>{tr("Nothing here yet. Add a to-do above.")}</Empty>)}
     </div>
   );
 
@@ -1120,7 +1125,7 @@ export function IssuesPage({ tasks, multi, onOpenTask, flash, onBack, side = fal
         >
           <I.check />
         </button>
-        <span className="is-row-title">{i.text}</span>
+        <span className="is-row-title"><Highlight text={i.text} query={q} /></span>
         {agent && !closed && <AgentState task={agent} />}
         {group === "all" && (
           <span className="is-col-group">
@@ -1171,7 +1176,7 @@ export function IssuesPage({ tasks, multi, onOpenTask, flash, onBack, side = fal
   // One table: the column names once on top, every row's group and due date under them.
   const simpleList = (
     <div className="is-list is-simple">
-      {simpleSecs.length > 0 && (
+      {(simpleSecs.length > 0 || (searching && simpleDone.length > 0)) && (
         <div className="is-simple-cols" aria-hidden="true">
           <span className="is-check-gap" />
           <span className="is-row-title">{tr("To-do")}</span>
@@ -1205,7 +1210,9 @@ export function IssuesPage({ tasks, multi, onOpenTask, flash, onBack, side = fal
           {!doneShut && simpleDone.map(simpleRow)}
         </section>
       )}
-      {!simpleSecs.length && data && <Empty page boxed>{q ? tr("Nothing matches “{q}”.", { q }) : tr("Nothing to do. Add a to-do above.")}</Empty>}
+      {!simpleSecs.length && data && (searching
+        ? !simpleDone.length && <SearchEmpty page boxed query={q} things={tr("to-dos")} onClear={() => setQ("")} />
+        : <Empty page boxed>{tr("Nothing to do. Add a to-do above.")}</Empty>)}
     </div>
   );
 
@@ -1230,18 +1237,6 @@ export function IssuesPage({ tasks, multi, onOpenTask, flash, onBack, side = fal
         <Button variant="primary" size="sm" className="is-new" icon={<I.plus />} onClick={openQuick} tip={tr("New to-do · C")}>
           {tr("New to-do")}
         </Button>
-        {/* A click anywhere on the box puts the focus into its field. */}
-        <div className={`is-search${q ? " on" : ""}`} onMouseDown={(e) => e.target !== searchRef.current && !(e.target as Element).closest("button") && (e.preventDefault(), searchRef.current?.focus())}>
-          <I.search />
-          <Input bare ref={searchRef} value={q} onChange={(e) => setQ(e.target.value)} placeholder={tr("Search")} aria-label={tr("Search to-dos")} aria-keyshortcuts={ariaKeys("/")} />
-          {q ? (
-            <IconButton size="sm" className="close-x search-clear" label={tr("Clear search")} tip={tr("Clear · esc")} onClick={() => { setQ(""); searchRef.current?.focus(); }}>
-              <I.close />
-            </IconButton>
-          ) : (
-            <Kbd hint>/</Kbd>
-          )}
-        </div>
         {/* Display and Beside the chat stay icon-only, in one group with ⋯, so none of them wraps onto its own row. */}
         <div className="is-tools">
           {!simple && (
@@ -1289,6 +1284,7 @@ export function IssuesPage({ tasks, multi, onOpenTask, flash, onBack, side = fal
           </DropdownMenuContent>
           </DropdownMenu>
         </div>
+        <SearchField size="sm" className="is-search" ref={searchRef} value={q} onChange={setQ} placeholder={tr("Search to-dos")} shortcut="/" />
       </header>
       {(!simple || groups.length > 0) && <div className="is-filters">
         <div className="is-tabs" role="tablist" aria-label={tr("Groups")}>
