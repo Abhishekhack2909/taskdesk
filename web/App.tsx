@@ -1181,7 +1181,8 @@ export function App() {
   // task's chat with a back chevron. `phoneChat`: the chat (or New task) is the page on screen.
   const phone = useMedia(PHONE_QUERY);
   const [phoneChat, setPhoneChat] = useState(() => openedTaskUrl.current);
-  const [phoneTab, setPhoneTab] = useState<"tasks" | "todos" | "bots">("tasks");
+  const [selectedPhoneTab, setPhoneTab] = useState<"tasks" | "todos" | "bots">("tasks");
+  const phoneTab = selectedPhoneTab === "bots" && !srvCaps.bots ? "tasks" : selectedPhoneTab;
   const [sideMode, setSideModeState] = useState<"chats" | "bots">(() => {
     try {
       return localStorage.getItem("side-mode") === "bots" ? "bots" : "chats";
