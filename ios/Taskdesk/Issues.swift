@@ -927,6 +927,8 @@ struct IssueRow: View, Equatable {
     let due: (text: String, tone: TodoRules.Tone)?
     /// The page's search: its terms are marked in the title.
     let query: String
+    /// The working agent's Now line, decided when the row is made. The row does not observe the Store.
+    let agentNow: String?
 
     @MainActor init(issue: Issue, store: Store, query: String = "") {
         self.issue = issue
@@ -935,11 +937,16 @@ struct IssueRow: View, Equatable {
         labels = issue.labels.prefix(3).map { LabelDot(name: $0, color: store.labelColor($0)) }
         groupName = store.issueGroup(issue.group)?.name
         due = issue.due.map { TodoRules.label($0) }
+        if let working = store.agentTask(of: issue), !IssueRules.closed(issue), working.busy || working.status == "working", let now = working.now?.shown(), !now.isEmpty {
+            agentNow = now
+        } else {
+            agentNow = nil
+        }
     }
 
     static func == (a: IssueRow, b: IssueRow) -> Bool {
         a.issue == b.issue && a.assignee == b.assignee && a.labels == b.labels && a.groupName == b.groupName
-            && a.due?.text == b.due?.text && a.due?.tone == b.due?.tone && a.query == b.query
+            && a.due?.text == b.due?.text && a.due?.tone == b.due?.tone && a.query == b.query && a.agentNow == b.agentNow
     }
 
     var body: some View {
@@ -976,7 +983,7 @@ struct IssueRow: View, Equatable {
                 .font(.caption)
                 .lineLimit(1)
                 // A working agent's Now line (web: the card's `is-now`).
-                if !closed, let agent, agent.busy || agent.status == "working", let now = agent.now?.shown(), !now.isEmpty {
+                if let now = agentNow {
                     Text(now).font(.caption).foregroundStyle(Palette.inkFaint).lineLimit(1)
                 }
             }
