@@ -152,6 +152,11 @@ struct TaskChat: View {
     @State private var bugReport: BugReportRequest?
     /// Export as Markdown: the server renders the chat (GET /api/tasks/:id/export.md, web/exportmd.ts), the share sheet sends the file.
     @State private var exported: ExportedFile?
+    /// Find in this chat (ChatFind.swift, ⌘F / ⋯ menu).
+    @State private var showFind = false
+    @State private var findQuery = ""
+    @State private var findIndex = -1
+    @State private var findJump = 0
     // Held, not observed: their changes (mic level, finger, live text) must not redraw the chat. The composer row
     // observes them through VoiceObserving, the mic and the recording bar observe the fast parts themselves.
     private var dictation: Dictation { model.dictation }
@@ -387,6 +392,8 @@ struct TaskChat: View {
         // measured on the whole screen with onGeometryChange (ChatLayout), not with a GeometryReader around it, which
         // built the whole chat again on every height change (each frame while the keyboard moves).
         let allRows = d.rows
+        let findMatches = showFind ? ChatFind.matchingRowIds(in: allRows, query: findQuery) : []
+        let activeFindId: String? = (showFind && findIndex >= 0 && findIndex < findMatches.count) ? findMatches[findIndex] : nil
         ScrollViewReader { proxy in
             ScrollView {
                 // A plain VStack: a LazyVStack with a bottom anchor drops rows and jumps while the keyboard or a card changes height.
@@ -407,34 +414,39 @@ struct TaskChat: View {
                     }
                     let last = allRows.last?.id
                     ForEach(allRows.suffix(pageLength)) { r in
-                        switch r {
-                        case let .turn(id, inner, ms, stopped, foldId):
-                            let shownInner = inner.isEmpty ? (foldId.flatMap { model.loadedFolds[$0] } ?? []) : inner
-                            let isLoading = foldId.map { model.loadingFolds.contains($0) } ?? false
-                            TurnFoldLine(label: TurnFold.label(ms: ms, stopped: stopped) { tr($0, $1) }, open: unfolded.contains(id), loading: isLoading) {
-                                if unfolded.contains(id) {
-                                    _ = unfolded.remove(id)
-                                } else {
-                                    _ = unfolded.insert(id)
-                                    if inner.isEmpty, let fid = foldId {
-                                        Task { await model.loadFold(fid) }
+                        VStack(alignment: .leading, spacing: 8) {
+                            switch r {
+                            case let .turn(id, inner, ms, stopped, foldId):
+                                let shownInner = inner.isEmpty ? (foldId.flatMap { model.loadedFolds[$0] } ?? []) : inner
+                                let isLoading = foldId.map { model.loadingFolds.contains($0) } ?? false
+                                TurnFoldLine(label: TurnFold.label(ms: ms, stopped: stopped) { tr($0, $1) }, open: unfolded.contains(id), loading: isLoading) {
+                                    if unfolded.contains(id) {
+                                        _ = unfolded.remove(id)
+                                    } else {
+                                        _ = unfolded.insert(id)
+                                        if inner.isEmpty, let fid = foldId {
+                                            Task { await model.loadFold(fid) }
+                                        }
                                     }
+                                } content: {
+                                    ForEach(shownInner) { chatRow($0, last: last) }
                                 }
-                            } content: {
-                                ForEach(shownInner) { chatRow($0, last: last) }
+                            default: chatRow(r, last: last)
                             }
-                        default: chatRow(r, last: last)
-                        }
-                        if let changed = model.d.turnFiles[r.id], !changed.isEmpty {
-                            Button { turnChangesSheet = changed } label: {
-                                HStack(spacing: 6) {
-                                    Image(systemName: "doc.badge.ellipsis").font(.system(size: 12))
-                                    Text(TurnFold.filesChangedLabel(changed.count) { tr($0, $1) }).font(.callout)
+                            if let changed = model.d.turnFiles[r.id], !changed.isEmpty {
+                                Button { turnChangesSheet = changed } label: {
+                                    HStack(spacing: 6) {
+                                        Image(systemName: "doc.badge.ellipsis").font(.system(size: 12))
+                                        Text(TurnFold.filesChangedLabel(changed.count) { tr($0, $1) }).font(.callout)
+                                    }
+                                    .foregroundStyle(Palette.inkFaint)
                                 }
-                                .foregroundStyle(Palette.inkFaint)
+                                .buttonStyle(.plain)
                             }
-                            .buttonStyle(.plain)
                         }
+                        .id(r.id)
+                        .padding(activeFindId == r.id ? 4 : 0)
+                        .background(activeFindId == r.id ? Palette.prioritySoft : Color.clear, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                     }
                     // The agent's text while it writes (the push stream's `delta`): where its message will be. Only the
                     // bubble observes it; it follows the text to the end while the person is at the newest part.
@@ -528,6 +540,40 @@ struct TaskChat: View {
                 guard let id = quoteJump?.id else { return }
                 if let i = rowIndex(id), i < hiddenRows { shown += hiddenRows - i + 5 }
                 DispatchQueue.main.async { withAnimation(.snappy) { proxy.scrollTo(id, anchor: .center) }; settleAtEnd() }
+            }
+            .onChange(of: findQuery) { _, q in
+                let matches = ChatFind.matchingRowIds(in: rows, query: q)
+                findIndex = matches.isEmpty ? -1 : matches.count - 1
+                findJump += 1
+            }
+            .onChange(of: findJump) { _, _ in
+                let matches = ChatFind.matchingRowIds(in: rows, query: findQuery)
+                guard findIndex >= 0 && findIndex < matches.count else { return }
+                let id = matches[findIndex]
+                if let i = rows.firstIndex(where: { $0.id == id }) {
+                    if case let .turn(tid, _, _, _, _) = rows[i] { unfolded.insert(tid) }
+                    if i < hiddenRows { shown += hiddenRows - i + 5 }
+                }
+                DispatchQueue.main.async { withAnimation(.snappy) { proxy.scrollTo(id, anchor: .center) } }
+            }
+            .safeAreaInset(edge: .top, spacing: 0) {
+                if showFind {
+                    ChatFindBar(
+                        query: $findQuery,
+                        current: findIndex,
+                        total: findMatches.count,
+                        onStep: { delta in
+                            let matches = ChatFind.matchingRowIds(in: rows, query: findQuery)
+                            findIndex = ChatFind.step(current: findIndex, count: matches.count, by: delta)
+                            findJump += 1
+                        },
+                        onClose: {
+                            showFind = false
+                            findQuery = ""
+                            findIndex = -1
+                        }
+                    )
+                }
             }
             // Earlier pages may load once the chat from Taskdesk is in and laid out at its newest part; they load only
             // when the person scrolls up to the oldest shown row.
@@ -741,10 +787,9 @@ struct TaskChat: View {
         .background { KeyCommands(ids: ["reply.open", "cards.pick", "task.archive", "task.remind"]) { id, n in key(id, n) } }
         // H: Later's times (the top bar's menu cannot be opened from a key).
         .confirmationDialog(tr("Remind me later…"), isPresented: $laterByKey, titleVisibility: .visible) {
-            Button(tr("In 1 hour")) { setReminder(remindIn(hours: 1)) }
-            Button(tr("In 3 hours")) { setReminder(remindIn(hours: 3)) }
-            Button(tr("Tomorrow 9:00")) { setReminder(tomorrowMorning()) }
-            Button(tr("Monday 9:00")) { setReminder(RemindTime.nextMonday()) }
+            ForEach(RemindTime.presets(), id: \.label) { pr in
+                Button(pr.label) { setReminder(pr.at) }
+            }
             Button(tr("At…")) { showRemindPicker = true }
             Button(tr("Cancel"), role: .cancel) {}
         }
@@ -1586,6 +1631,7 @@ struct TaskChat: View {
             }
             if own { ownerActions(t) }
             Section {
+                Button(tr("Find in chat"), systemImage: "magnifyingglass") { showFind = true }
                 Button(tr("Export as Markdown"), systemImage: "square.and.arrow.up") { exportMarkdown(t) }
                 Button(tr("Report a bug"), systemImage: "ladybug") { openReport() }
             }
@@ -1604,10 +1650,9 @@ struct TaskChat: View {
         } else {
             Menu {
                 // A tap here may show H's hint (PhoneKeys.swift).
-                Button(tr("In 1 hour"), systemImage: "clock") { HardwareKeyboard.shared.tapped("later"); setReminder(remindIn(hours: 1)) }
-                Button(tr("In 3 hours"), systemImage: "clock") { HardwareKeyboard.shared.tapped("later"); setReminder(remindIn(hours: 3)) }
-                Button(tr("Tomorrow 9:00"), systemImage: "sunrise") { HardwareKeyboard.shared.tapped("later"); setReminder(tomorrowMorning()) }
-                Button(tr("Monday 9:00"), systemImage: "calendar") { HardwareKeyboard.shared.tapped("later"); setReminder(RemindTime.nextMonday()) }
+                ForEach(RemindTime.presets(), id: \.label) { pr in
+                    Button(pr.label, systemImage: "clock") { HardwareKeyboard.shared.tapped("later"); setReminder(pr.at) }
+                }
                 Button(tr("At…"), systemImage: "calendar.badge.clock") { showRemindPicker = true }
             } label: { Label(tr("Remind me later…"), systemImage: "clock") }
         }
@@ -2898,17 +2943,39 @@ enum Drafts {
 /// Reminder times on cards, as in web/when.ts: the four quick picks, and the agent's `at` ("+2h", an ISO time; words
 /// such as "mon 9:00" the Mac resolves, so they show as written).
 enum RemindTime {
-    static func presets(_ now: Date = Date()) -> [(label: String, at: Double)] {
+    struct Preset: Identifiable {
+        var id: String { label }
+        let label: String
+        let at: Double
+    }
+
+    static func presets(_ now: Date = Date()) -> [Preset] {
         let cal = Calendar.current
         let ms = now.timeIntervalSince1970 * 1000
-        let tomorrow = cal.date(bySettingHour: 9, minute: 0, second: 0, of: cal.date(byAdding: .day, value: 1, to: now)!)!
-        var monday = cal.nextDate(after: now, matching: DateComponents(weekday: 2), matchingPolicy: .nextTime)!
-        monday = cal.date(bySettingHour: 9, minute: 0, second: 0, of: monday)!
-        return [(tr("In 1 h"), ms + 3_600_000), (tr("In 3 h"), ms + 3 * 3_600_000), (tr("Tomorrow 9:00"), tomorrow.timeIntervalSince1970 * 1000), (tr("Monday 9:00"), monday.timeIntervalSince1970 * 1000)]
+        let evening = cal.date(bySettingHour: 18, minute: 0, second: 0, of: now)!
+        let late = evening.timeIntervalSince(now) < 3600
+        let tomorrowDay = cal.date(byAdding: .day, value: 1, to: now)!
+        let tomorrowEvening = cal.date(bySettingHour: 18, minute: 0, second: 0, of: tomorrowDay)!
+        let tomorrow = cal.date(bySettingHour: 9, minute: 0, second: 0, of: tomorrowDay)!
+        let monday = nextMonday(now)
+        return [
+            Preset(label: tr("In 1 hour"), at: ms + 3_600_000),
+            Preset(label: tr("In 3 hours"), at: ms + 3 * 3_600_000),
+            late ? Preset(label: tr("Tomorrow evening"), at: tomorrowEvening.timeIntervalSince1970 * 1000)
+                 : Preset(label: tr("This evening"), at: evening.timeIntervalSince1970 * 1000),
+            Preset(label: tr("Tomorrow 9:00"), at: tomorrow.timeIntervalSince1970 * 1000),
+            Preset(label: tr("Monday 9:00"), at: monday),
+            Preset(label: tr("In one week"), at: ms + 7 * 86_400_000),
+        ]
     }
 
     /// Next Monday 9:00 in ms (the Later menu's preset; on a Monday the one a week on, as Android's RemindTimes).
-    static func nextMonday(_ now: Date = Date()) -> Double { presets(now)[3].at }
+    static func nextMonday(_ now: Date = Date()) -> Double {
+        let cal = Calendar.current
+        var monday = cal.nextDate(after: now, matching: DateComponents(weekday: 2), matchingPolicy: .nextTime)!
+        monday = cal.date(bySettingHour: 9, minute: 0, second: 0, of: monday)!
+        return monday.timeIntervalSince1970 * 1000
+    }
 
     /// The time an agent's `at` means now, in ms; nil when only the Mac can read it.
     static func of(_ at: String, now: Date = Date()) -> Double? {

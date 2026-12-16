@@ -51,7 +51,11 @@ import androidx.compose.material3.FabPosition
 import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.Search
+import dev.taskdesk.mobile.ChatFind
 import dev.taskdesk.mobile.ChatScroll
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
@@ -399,6 +403,24 @@ fun ChatScreen(
         (shown.getOrNull(i) as? TurnFold.Shown.Turn)?.let { openTurns = openTurns + it.id }
         if (i >= 0) scope.launch { list.animateScrollToItem(i) }
     }
+    var finding by remember(boxId) { mutableStateOf(false) }
+    var findQuery by remember(boxId) { mutableStateOf("") }
+    var findIndex by remember(boxId) { mutableStateOf(-1) }
+    val findMatches = remember(finding, findQuery, shown, toolRuns) {
+        if (finding) ChatFind.matchingShownIndices(shown, toolRuns, findQuery) else emptyList()
+    }
+    val findPrefix = (if (bot != null) 1 else 0) + (if (loadState != dev.taskdesk.mobile.ChatLoad.State.CONTENT) 1 else 0)
+    LaunchedEffect(findQuery, finding) {
+        if (!finding) return@LaunchedEffect
+        val idx = if (findMatches.isEmpty()) -1 else findMatches.lastIndex
+        findIndex = idx
+        if (idx >= 0) {
+            val hit = shown.getOrNull(findMatches[idx])
+            if (hit is TurnFold.Shown.Turn) openTurns = openTurns + hit.id
+            list.animateScrollToItem(findPrefix + findMatches[idx])
+        }
+    }
+    val activeFindRowId = if (finding) findTargetId(shown, findMatches, findIndex) else null
     // The agent's newest page until it is opened on this phone (PreviewSeen, kept per task; #1413): the Preview button
     // has a dot and an "Open preview" row sits right above the reply box, also when the person comes to the chat later.
     // A page the agent opens while the chat is open and the preview stands beside it shows there at once (like the
@@ -594,6 +616,7 @@ fun ChatScreen(
                                     HorizontalDivider()
                                 }
                                 if (!archived && task.incognito != true) DropdownMenuItem(text = { Text(tr("Model…")) }, onClick = { menu = false; actions.loadModels(); picking = true })
+                                DropdownMenuItem(text = { Text(tr("Find in chat")) }, onClick = { menu = false; finding = true })
                                 DropdownMenuItem(text = { Text(tr("Export as Markdown")) }, onClick = { menu = false; actions.exportMarkdown() })
                                 if (editable) DropdownMenuItem(text = { Text(tr("Delete"), color = p.danger) }, onClick = { menu = false; deleting = true })
                                 DropdownMenuItem(text = { Text(tr("Report a bug")) }, onClick = { menu = false; actions.reportBug() })
@@ -747,6 +770,24 @@ fun ChatScreen(
             }
             if (e.id == archiveUnder) TextButton(onClick = actions.archive) { Text(tr("Archive##verb")) }
         }
+        if (finding) {
+            ChatFindBar(
+                query = findQuery,
+                onQuery = { findQuery = it },
+                current = findIndex,
+                total = findMatches.size,
+                onStep = { delta ->
+                    val next = ChatFind.step(findIndex, findMatches.size, delta)
+                    findIndex = next
+                    if (next in findMatches.indices) {
+                        val hit = shown.getOrNull(findMatches[next])
+                        if (hit is TurnFold.Shown.Turn) openTurns = openTurns + hit.id
+                        scope.launch { list.animateScrollToItem(findPrefix + findMatches[next]) }
+                    }
+                },
+                onClose = { finding = false; findQuery = ""; findIndex = -1 },
+            )
+        }
         LazyColumn(
             // A wide window (the chat full width, a tablet): a readable line length in the middle (iOS `Readable.width`).
             Modifier.weight(1f).fillMaxWidth().wrapContentWidth().widthIn(max = dev.taskdesk.mobile.Wide.READABLE.dp).fillMaxWidth(),
@@ -763,7 +804,13 @@ fun ChatScreen(
                 dev.taskdesk.mobile.ChatLoad.State.CONTENT -> Unit
             }
             items(shown, key = { it.id }) { r ->
-                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                val isFindHit = activeFindRowId == r.id
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .then(if (isFindHit) Modifier.background(p.amber.copy(alpha = 0.16f), RoundedCornerShape(12.dp)).padding(4.dp) else Modifier),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
                     when (r) {
                         is TurnFold.Shown.One -> eventRow(r.e)
                         is TurnFold.Shown.Turn -> {
@@ -1157,5 +1204,60 @@ private fun NewMessagesPill(text: String, onClick: () -> Unit) {
     ) {
         Icon(Icons.Filled.KeyboardArrowDown, null, tint = p.onInk, modifier = Modifier.size(16.dp))
         Text(text, color = p.onInk, style = MaterialTheme.typography.labelMedium)
+    }
+}
+
+/** ID of the currently focused find match, or null. */
+private fun findTargetId(shown: List<TurnFold.Shown>, matches: List<Int>, index: Int): String? {
+    if (index !in matches.indices) return null
+    val rowIdx = matches[index]
+    return if (rowIdx in shown.indices) shown[rowIdx].id else null
+}
+
+/** Find bar shown below the chat header when "Find in chat" is open (web/ChatFind.tsx). */
+@Composable
+private fun ChatFindBar(
+    query: String,
+    onQuery: (String) -> Unit,
+    current: Int,
+    total: Int,
+    onStep: (Int) -> Unit,
+    onClose: () -> Unit,
+) {
+    val p = LocalPalette.current
+    val counter = ChatFind.countLabel(current, total, query)
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .background(p.bg)
+            .padding(horizontal = 12.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        OutlinedTextField(
+            value = query,
+            onValueChange = onQuery,
+            singleLine = true,
+            placeholder = { Text(tr("Find in this chat")) },
+            leadingIcon = { Icon(Icons.Filled.Search, null, tint = p.inkMuted, modifier = Modifier.size(18.dp)) },
+            trailingIcon = if (counter.isNotEmpty()) ({
+                Text(
+                    counter,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (total == 0) p.danger else p.inkMuted,
+                    modifier = Modifier.padding(end = 8.dp),
+                )
+            }) else null,
+            modifier = Modifier.weight(1f),
+        )
+        IconButton(onClick = { onStep(-1) }, enabled = total > 0) {
+            Icon(Icons.Filled.KeyboardArrowUp, tr("Older match"))
+        }
+        IconButton(onClick = { onStep(1) }, enabled = total > 0) {
+            Icon(Icons.Filled.KeyboardArrowDown, tr("Newer match"))
+        }
+        IconButton(onClick = onClose) {
+            Icon(Icons.Filled.Close, tr("Close find"))
+        }
     }
 }
