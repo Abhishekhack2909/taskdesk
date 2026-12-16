@@ -37,9 +37,13 @@ const api = http.createServer((req, res) => {
     if (method === 'bots.info') return send({ ok: true, bot: { app_id: 'A0TEST' } });
     if (method === 'users.info') return send({ ok: true, user: { real_name: 'Ada Lovelace' } });
     if (method === 'conversations.open') return send({ ok: true, channel: { id: 'D0002' } });
+    if (method === 'conversations.history') {
+      return send(historyHandler ? historyHandler(body) : { ok: true, messages: [], has_more: false });
+    }
     return send({ ok: true });
   });
 });
+let historyHandler: ((body: Record<string, string>) => unknown) | null = null;
 const wss = new WebSocketServer({ server: api });
 wss.on('connection', (ws) => {
   sock = ws;
@@ -178,4 +182,60 @@ test('mrkdwn: a command keeps its first word, on a card and in a one-line ``` sp
   assert.equal(sl.toSlack('```reboot```'), '```reboot```');
   assert.equal(sl.toSlack('```\ncd app\nnpm test\n```'), '```cd app\nnpm test```');
   assert.equal(sl.toSlack('```c++\nint x;\n```'), '```int x;```');
+});
+
+test('hello catches up missed paginated DMs in order, dedupes Socket Mode retries, and ignores disconnect warning', async () => {
+  calls.length = 0;
+  await sl.setTokens(null, BOT, APP);
+  await until('slack socket open', () => !!sock && sock.readyState === 1, 3000);
+  const { code } = sl.slackLink(null);
+  dm('UADA00001', code!);
+  await until('slack user allowed', () => sl.slackStatus(null).allow.length === 1, 3000);
+  await until('linked reply posted', () => posted().some((c) => /Linked/.test(c.body.text)), 3000);
+  dm('UADA00001', 'help');
+  await until('live msg handled', () => posted().length >= 2, 3000);
+
+  // Warning disconnect must not close the live socket.
+  const prevSock = sock;
+  sock!.send(JSON.stringify({ type: 'disconnect', reason: 'warning' }));
+  await new Promise((r) => setTimeout(r, 150));
+  assert.equal(sock, prevSock);
+  assert.equal(sock!.readyState, 1);
+
+  // Simulate offline missed commands ("help" at 10.2, "stop" at 10.3) across two backward-paginated history pages.
+  const preCatchUpPosts = posted().length;
+  historyHandler = (body) => {
+    if (!body.cursor) {
+      return {
+        ok: true,
+        messages: [{ type: 'message', user: 'UADA00001', text: 'stop', ts: '10.3' }],
+        has_more: true,
+        response_metadata: { next_cursor: 'page2' },
+      };
+    }
+    return {
+      ok: true,
+      messages: [{ type: 'message', user: 'UADA00001', text: 'help', ts: '10.2' }],
+      has_more: false,
+    };
+  };
+
+  // Force a real refresh disconnect so connect() opens a fresh WebSocket and receives hello.
+  sock!.send(JSON.stringify({ type: 'disconnect', reason: 'refresh' }));
+  await until('conversations.history paged', () => calls.filter((c) => c.method === 'conversations.history').length >= 2, 10000);
+  await until('missed messages delivered', () => posted().length >= preCatchUpPosts + 2, 10000);
+
+  // Replaying "stop" (10.3) via Socket Mode must be deduplicated cleanly.
+  sock!.send(JSON.stringify({ type: 'events_api', envelope_id: 'dup1', payload: { event: { type: 'message', channel: 'D0001', channel_type: 'im', user: 'UADA00001', text: 'stop', ts: '10.3' } } }));
+  await new Promise((r) => setTimeout(r, 150));
+
+  const histCalls = calls.filter((c) => c.method === 'conversations.history');
+  assert.equal(histCalls[0].body.cursor, undefined);
+  assert.equal(histCalls[0].body.inclusive, 'false');
+  assert.equal(histCalls[0].body.limit, '100');
+  assert.ok(histCalls[0].body.oldest);
+  assert.equal(histCalls[1].body.cursor, 'page2');
+  assert.equal(posted().length, preCatchUpPosts + 2);
+  historyHandler = null;
+  sl.slackUnlink(null);
 });

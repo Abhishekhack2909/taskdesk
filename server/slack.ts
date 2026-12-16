@@ -11,6 +11,7 @@
 // Data per person: <data>/channels/slack/<person>/config.json (allowlist, the DM channel, the app's names) and
 // secret.json (the bot token xoxb-… and the app-level token xapp-…), 0600 in a 0700 folder. Routes: routes/channels.ts.
 // Plain fetch and Node's own WebSocket, no library.
+import diagnostics_channel from 'node:diagnostics_channel';
 import path from 'node:path';
 import { MEDIA_MAX, readMediaFor } from './routes/media.ts';
 import { addChannelApi } from './routes/channels.ts';
@@ -18,9 +19,10 @@ import { getPerson, isMultiplayer } from './people.ts';
 import { botTaken, claimCode, clip, dropCodes, inOrder, inbound, keyOf, linkCode, ownWords, personOfKey, registerChannel, saveFile, say, store, type Channel } from './channels.ts';
 
 /** `names`: how each allowed user is called ("Ada Lovelace"), shown next to their id in Settings. */
-type Config = { allow: string[]; names?: Record<string, string>; chatId: string | null; bot: string | null; botUserId: string | null; team: string | null; teamName: string | null; appId: string | null };
+type DmCursor = { channel: string; lastTs?: string };
+type Config = { allow: string[]; names?: Record<string, string>; dms?: Record<string, DmCursor>; chatId: string | null; bot: string | null; botUserId: string | null; team: string | null; teamName: string | null; appId: string | null };
 type Secret = { bot: string; app: string };
-const files = store<Config, Secret>('slack', () => ({ allow: [], chatId: null, bot: null, botUserId: null, team: null, teamName: null, appId: null }));
+const files = store<Config, Secret>('slack', () => ({ allow: [], dms: {}, chatId: null, bot: null, botUserId: null, team: null, teamName: null, appId: null }));
 
 export const slackAvailable = () => process.env.TASKDESK_SLACK !== 'off' && process.env.TASKDESK_DEMO !== '1';
 const API = () => process.env.TASKDESK_SLACK_API || 'https://slack.com/api';
@@ -45,22 +47,28 @@ export const SLACK_MANIFEST = {
 };
 export const manifestLink = () => `https://api.slack.com/apps?new_app=1&manifest_json=${encodeURIComponent(JSON.stringify(SLACK_MANIFEST))}`;
 
-async function call<T = Record<string, unknown>>(token: string, method: string, body?: Record<string, unknown>): Promise<T> {
-  const r = await fetch(`${API()}/${method}`, {
-    method: 'POST',
-    // Form-encoded: every method takes it (the read methods, users.info and bots.info, take no JSON); blocks and
-    // file lists go as JSON strings.
-    headers: { authorization: `Bearer ${token}`, 'content-type': 'application/x-www-form-urlencoded' },
-    body: new URLSearchParams(Object.entries(body ?? {}).filter(([, v]) => v !== undefined).map(([k, v]) => [k, typeof v === 'string' ? v : JSON.stringify(v)])),
-  });
-  const j = (await r.json().catch(() => ({}))) as { ok?: boolean; error?: string } & T;
-  if (!j.ok) {
+async function call<T = Record<string, unknown>>(token: string, method: string, body?: Record<string, unknown>, retries = 2): Promise<T> {
+  const encoded = new URLSearchParams(Object.entries(body ?? {}).filter(([, v]) => v !== undefined).map(([k, v]) => [k, typeof v === 'string' ? v : JSON.stringify(v)]));
+  for (let attempt = 0; ; attempt++) {
+    const r = await fetch(`${API()}/${method}`, {
+      method: 'POST',
+      // Form-encoded: every method takes it (the read methods, users.info and bots.info, take no JSON); blocks and
+      // file lists go as JSON strings.
+      headers: { authorization: `Bearer ${token}`, 'content-type': 'application/x-www-form-urlencoded' },
+      body: encoded,
+    });
+    const j = (await r.json().catch(() => ({}))) as { ok?: boolean; error?: string } & T;
+    if (j.ok) return j;
+    const retryAfter = Number(r.headers.get('retry-after')) || undefined;
+    if ((r.status === 429 || j.error === 'ratelimited') && attempt < retries) {
+      await new Promise((res) => setTimeout(res, (retryAfter ?? 1) * 1000));
+      continue;
+    }
     const e = new Error(`Slack ${method}: ${j.error ?? r.status}`) as Error & { code?: string; retry?: number };
     e.code = j.error;
-    e.retry = Number(r.headers.get('retry-after')) || undefined;
+    e.retry = retryAfter;
     throw e;
   }
-  return j;
 }
 
 // ---------- text ----------
@@ -182,7 +190,8 @@ export function slackUnlink(person: string | null): SlackStatus {
   stop(person);
   dropCodes(person, 'slack');
   files.setSecret(person, null);
-  files.write(person, { bot: null, botUserId: null, team: null, teamName: null, appId: null, allow: [], names: {}, chatId: null });
+  files.write(person, { bot: null, botUserId: null, team: null, teamName: null, appId: null, allow: [], names: {}, dms: {}, chatId: null });
+  seenByPerson.delete(keyOf(person));
   conns.delete(keyOf(person));
   return slackStatus(person);
 }
@@ -212,6 +221,44 @@ type SlackFile = { id: string; name?: string; mimetype?: string; size?: number; 
 type MsgEvent = { type: 'message'; channel: string; channel_type?: string; user?: string; bot_id?: string; subtype?: string; text?: string; ts: string; files?: SlackFile[] };
 type Envelope = { type: string; envelope_id?: string; payload?: Record<string, unknown>; reason?: string };
 
+const SEEN_MAX = 500;
+const seenByPerson = new Map<string, Set<string>>();
+
+function isNewMessage(person: string | null, channel: string, ts: string): boolean {
+  const key = keyOf(person);
+  let seen = seenByPerson.get(key);
+  if (!seen) {
+    seen = new Set();
+    seenByPerson.set(key, seen);
+  }
+  const id = `${channel}:${ts}`;
+  if (seen.has(id)) return false;
+  seen.add(id);
+  if (seen.size > SEEN_MAX) {
+    const oldest = seen.values().next().value;
+    if (oldest !== undefined) seen.delete(oldest);
+  }
+  return true;
+}
+
+function compareTs(a: string, b: string): number {
+  const [aSec = '0', aFrac = '0'] = a.split('.');
+  const [bSec = '0', bFrac = '0'] = b.split('.');
+  const secDiff = Number(aSec) - Number(bSec);
+  if (secDiff !== 0) return secDiff;
+  return Number(aFrac.padEnd(6, '0')) - Number(bFrac.padEnd(6, '0'));
+}
+
+function recordDmCursor(person: string | null, user: string, channel: string, ts?: string) {
+  const cfg = files.read(person);
+  const dms = { ...(cfg.dms ?? {}) };
+  const prev = dms[user];
+  const nextTs = ts && (!prev?.lastTs || compareTs(ts, prev.lastTs) > 0) ? ts : prev?.lastTs;
+  if (prev?.channel === channel && prev?.lastTs === nextTs) return;
+  dms[user] = { channel, ...(nextTs ? { lastTs: nextTs } : {}) };
+  files.write(person, { dms });
+}
+
 async function connect(person: string | null) {
   const key = keyOf(person);
   const sec = files.secret(person);
@@ -227,12 +274,18 @@ async function connect(person: string | null) {
       await new Promise<void>((resolve, reject) => {
         const ws = new WebSocket(url);
         conn.ws = ws;
-        // Slack sends a ping now and then; nothing at all for a long time means the line is dead.
+        // Slack sends WebSocket Ping frames and JSON events; monitor both so an idle healthy line stays open.
         let quiet: NodeJS.Timeout | undefined;
         const alive = () => {
           clearTimeout(quiet);
           quiet = setTimeout(() => ws.close(), 5 * 60_000);
         };
+        const onPing = (msg: unknown) => {
+          const w = (msg as { websocket?: unknown } | undefined)?.websocket;
+          if (!w || w === ws) alive();
+        };
+        const pingChannel = diagnostics_channel.channel('undici:websocket:ping');
+        pingChannel.subscribe(onPing);
         ws.onopen = alive;
         ws.onmessage = (m) => {
           if (conn.stop) return void ws.close();
@@ -251,11 +304,15 @@ async function connect(person: string | null) {
             console.log(`[slack] ${key}: connected as @${files.read(person).bot}`);
             // Saved before the app id was known: fill it in now.
             if (!files.read(person).appId) void appIdOf(sec.bot).then((appId) => appId && files.write(person, { appId }));
-          } else if (env.type === 'disconnect') ws.close();
-          else void inOrder(`slack:${key}`, () => handle(person, sec.bot, env)).catch((e) => console.error(`[slack] ${key}: ${(e as Error).message}`));
+            void inOrder(`slack:${key}`, () => catchUp(person, sec.bot)).catch((e) => console.error(`[slack] ${key}: catch-up ${(e as Error).message}`));
+          } else if (env.type === 'disconnect') {
+            // Slack sends reason="warning" ~10s before a scheduled refresh; keep the live socket until refresh/close.
+            if (env.reason !== 'warning') ws.close();
+          } else void inOrder(`slack:${key}`, () => handle(person, sec.bot, env)).catch((e) => console.error(`[slack] ${key}: ${(e as Error).message}`));
         };
         ws.onclose = () => {
           clearTimeout(quiet);
+          pingChannel.unsubscribe(onPing);
           resolve();
         };
         ws.onerror = () => reject(new Error('WebSocket error'));
@@ -270,6 +327,10 @@ async function connect(person: string | null) {
         return;
       }
       console.error(`[slack] ${key}: ${err.message}`);
+      if (err.retry) {
+        await new Promise((r) => setTimeout(r, err.retry! * 1000));
+        continue;
+      }
     }
     if (conn.stop) break;
     conn.state = 'connecting';
@@ -303,6 +364,62 @@ async function rememberName(person: string | null, token: string, user: string) 
 /** "new", "stop", "help" as a plain message or from /taskdesk: the core's commands. */
 const asCommand = (t: string) => (/^\/?(new|neu|stop|help|start)$/i.test(t.trim()) ? `/${t.trim().replace(/^\//, '').toLowerCase()}` : t);
 
+type HistoryRes = {
+  messages?: Omit<MsgEvent, 'channel' | 'channel_type'>[];
+  has_more?: boolean;
+  response_metadata?: { next_cursor?: string };
+};
+
+async function catchUp(person: string | null, token: string) {
+  const cfg = files.read(person);
+  if (!cfg.allow.length) return;
+  for (const user of cfg.allow) {
+    let dm = files.read(person).dms?.[user];
+    if (!dm?.channel || !dm.lastTs) {
+      const opened = await call<{ channel?: { id?: string; latest?: { ts?: string } } }>(token, 'conversations.open', {
+        users: user,
+        return_im: true,
+      }).catch(() => null);
+      const chan = opened?.channel?.id;
+      if (!chan) continue;
+      if (!dm?.lastTs) {
+        recordDmCursor(person, user, chan, opened?.channel?.latest?.ts);
+        continue;
+      }
+      recordDmCursor(person, user, chan, dm.lastTs);
+      dm = { channel: chan, lastTs: dm.lastTs };
+    }
+    const collected: Omit<MsgEvent, 'channel' | 'channel_type'>[] = [];
+    let cursor: string | undefined;
+    let failed = false;
+    while (true) {
+      const page = await call<HistoryRes>(token, 'conversations.history', {
+        channel: dm.channel,
+        oldest: dm.lastTs,
+        inclusive: false,
+        limit: 100,
+        ...(cursor ? { cursor } : {}),
+      }).catch(() => null);
+      if (!page) {
+        failed = true;
+        break;
+      }
+      for (const m of page.messages ?? []) collected.push(m);
+      const next = page.response_metadata?.next_cursor;
+      if (!page.has_more || !next) break;
+      cursor = next;
+    }
+    // Collect all pages before dispatching or advancing the cursor so a mid-pagination failure does not skip older messages.
+    if (failed || !collected.length) continue;
+    const missed = collected
+      .filter((m) => m.type === 'message' && !m.bot_id && (!m.subtype || m.subtype === 'file_share') && m.user === user && compareTs(m.ts, dm!.lastTs!) > 0)
+      .sort((a, b) => compareTs(a.ts, b.ts));
+    for (const m of missed) {
+      await handleMessageEvent(person, token, { ...m, channel: dm.channel, channel_type: 'im' });
+    }
+  }
+}
+
 async function handle(person: string | null, token: string, env: Envelope) {
   const p = env.payload ?? {};
   if (env.type === 'slash_commands') {
@@ -313,6 +430,7 @@ async function handle(person: string | null, token: string, env: Envelope) {
     const dm = await call<{ channel?: { id?: string } }>(token, 'conversations.open', { users: user }).catch(() => null);
     if (!dm?.channel?.id) return;
     files.write(person, { chatId: dm.channel.id });
+    recordDmCursor(person, user, dm.channel.id);
     return inbound(person, 'slack', { text: asCommand(String(p.text ?? '').trim() || 'help') });
   }
   if (env.type === 'interactive' && p.type === 'block_actions') {
@@ -328,7 +446,10 @@ async function handle(person: string | null, token: string, env: Envelope) {
     return inbound(person, 'slack', { text: pick[2], pick: true, ...(pick[1] ? { card: pick[1] } : {}) });
   }
   if (env.type !== 'events_api') return;
-  const ev = (p.event ?? {}) as MsgEvent;
+  await handleMessageEvent(person, token, (p.event ?? {}) as MsgEvent);
+}
+
+async function handleMessageEvent(person: string | null, token: string, ev: MsgEvent) {
   if (ev.type !== 'message' || ev.channel_type !== 'im' || ev.bot_id) return;
   if (ev.subtype && ev.subtype !== 'file_share') return;
   const text = fromSlack(ev.text ?? '').trim();
@@ -337,7 +458,9 @@ async function handle(person: string | null, token: string, env: Envelope) {
     console.log(`[slack] ${keyOf(person)}: ignored a message from a user not on the allowlist`);
     return;
   }
+  if (ev.ts && !isNewMessage(person, ev.channel, ev.ts)) return;
   files.write(person, { chatId: ev.channel });
+  if (ev.user) recordDmCursor(person, ev.user, ev.channel, ev.ts);
   if (who === 'joined') {
     void rememberName(person, token, ev.user!);
     return say(person, ownWords(person, 'Linked. This chat is your Taskdesk agent now. Write to start. /taskdesk help shows the commands.'), [], { via: slackChannel });
