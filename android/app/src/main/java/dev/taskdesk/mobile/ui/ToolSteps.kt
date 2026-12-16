@@ -101,6 +101,7 @@ fun ToolStepRow(e: ChatEvent, live: Boolean = false) {
     val p = LocalPalette.current
     var open by rememberSaveable(e.id) { mutableStateOf(false) }
     val failed = ToolGroups.failed(e)
+    val running = live && ToolGroups.running(e)
     // The server's label (web/stepnote.ts, "You ran: …"); an older server's command by who ran it and its label.
     val text = if (e.kind == "command" && e.labelKey == null) (if (e.where == "mac") tr("On the computer") else tr("You ran")) + ": " + ToolGroups.label(e) else ToolGroups.label(e)
     // An orchestrator note without a reason or text has nothing to open.
@@ -109,13 +110,13 @@ fun ToolStepRow(e: ChatEvent, live: Boolean = false) {
         Row(Modifier.fillMaxWidth().then(if (opens) Modifier.clickable { open = !open } else Modifier), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             Icon(if (e.kind == "orchestrator") Glyphs.Repeat else toolIcon(if (e.kind == "command") "terminal" else e.icon), contentDescription = null, tint = if (failed) p.danger else p.inkFaint, modifier = Modifier.size(14.dp))
             Text(text, style = MaterialTheme.typography.bodyLarge, color = p.inkMuted, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
-            if (live && ToolGroups.running(e)) Dot(DotTone.ok, PartSize.sm, label = tr("Running"))
+            if (running) Dot(DotTone.ok, PartSize.sm, label = tr("Running"))
             DiffStat(e.added ?: 0, e.removed ?: 0)
             e.sub?.let { SubMeta(it) }
             if (failed) Dot(DotTone.bad, PartSize.sm, label = tr("A step failed"))
         }
         if (open && e.kind == "orchestrator") OrchestratorDetail(e, Modifier.padding(start = 20.dp))
-        else if (open) StepDetail(e, Modifier.padding(start = 20.dp))
+        else if (open) StepDetail(e, running, Modifier.padding(start = 20.dp))
     }
 }
 
@@ -150,7 +151,7 @@ private fun OrchestratorDetail(e: ChatEvent, modifier: Modifier) {
 
 /** An opened step: `key  value` lines, the command in a shell block, then the output. */
 @Composable
-private fun StepDetail(e: ChatEvent, modifier: Modifier) {
+private fun StepDetail(e: ChatEvent, running: Boolean, modifier: Modifier) {
     val p = LocalPalette.current
     if (e.act == "think") {
         // The agent's thinking: its text as written, no arguments (web/toolitem.ts THINKING_TOOL).
@@ -189,7 +190,7 @@ private fun StepDetail(e: ChatEvent, modifier: Modifier) {
                 Text(summary, style = MaterialTheme.typography.labelSmall, color = p.inkMuted)
             }
             val output = if (e.kind == "command") e.output else e.result
-            if (ToolGroups.running(e) && output.isNullOrEmpty() && summary.isNullOrEmpty()) {
+            if (running && output.isNullOrEmpty() && summary.isNullOrEmpty()) {
                 ShimmerText(tr("Running…"), style = MaterialTheme.typography.labelSmall)
             } else {
                 Text(output?.takeIf { it.isNotEmpty() } ?: tr("(no output)"), style = MaterialTheme.typography.labelSmall, fontFamily = FontFamily.Monospace, color = p.inkMuted, maxLines = 30, overflow = TextOverflow.Ellipsis, modifier = block)

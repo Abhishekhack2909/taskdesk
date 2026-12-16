@@ -106,13 +106,13 @@ export function ToolRow({ t, live = false, onOpenDiff }: { t: Tool; live?: boole
         {t.kind === "tool" && t.sub && <SubMeta sub={t.sub} />}
         {failed && <Dot tone="bad" size="sm" label={tr("A step failed")} tip={tr("A step failed")} />}
       </CollapsibleTrigger>
-      <CollapsibleContent className="trow-detail">{open && <StepDetail t={t} onOpenDiff={onOpenDiff} />}</CollapsibleContent>
+      <CollapsibleContent className="trow-detail">{open && <StepDetail t={t} running={running} onOpenDiff={onOpenDiff} />}</CollapsibleContent>
     </Collapsible>
   );
 }
 
 /** An opened step: `key  value` lines, the command in a shell block, then the output; Copy gives the input as JSON. */
-function StepDetail({ t, onOpenDiff }: { t: Tool; onOpenDiff?: (path: string) => void }) {
+function StepDetail({ t, running, onOpenDiff }: { t: Tool; running: boolean; onOpenDiff?: (path: string) => void }) {
   const tr = useT();
   const exitCode = exitCodeOfStep(t);
   if (t.kind === "orchestrator") {
@@ -128,7 +128,7 @@ function StepDetail({ t, onOpenDiff }: { t: Tool; onOpenDiff?: (path: string) =>
       <>
         <pre className="tstep-cmd">{t.command}</pre>
         {exitCode !== null && exitCode !== 0 && <div className="tstep-exit">{tr("exit {code}", { code: exitCode })}</div>}
-        {runningOf(t) && !t.secret && !t.output
+        {running && !t.secret && !t.output
           ? <div className="tstep-running td-shimmer-text">{tr("Running…")}</div>
           : <pre className="out">{t.secret ? tr("(output hidden: secret)") : t.output || tr("(no output)")}</pre>}
       </>
@@ -172,7 +172,7 @@ function StepDetail({ t, onOpenDiff }: { t: Tool; onOpenDiff?: (path: string) =>
         </div>
       )}
       {a.raw && <pre>{a.raw}</pre>}
-      {runningOf(t) && !t.result && !t.sub?.summary ? <div className="tstep-running td-shimmer-text">{tr("Running…")}</div> : <pre className="out">{t.result || tr("(no output)")}</pre>}
+      {running && !t.result && !t.sub?.summary ? <div className="tstep-running td-shimmer-text">{tr("Running…")}</div> : <pre className="out">{t.result || tr("(no output)")}</pre>}
     </>
   );
 }

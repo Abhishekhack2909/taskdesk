@@ -351,7 +351,7 @@ struct ToolStepRow: View {
                 }
             }
             let output = event.kind == "command" ? event.output : event.result
-            if ToolSteps.running(event) && (output ?? "").isEmpty && (event.sub?.summary ?? "").isEmpty {
+            if live && ToolSteps.running(event) && (output ?? "").isEmpty && (event.sub?.summary ?? "").isEmpty {
                 ShimmerText(tr("Running…"), font: .caption)
             } else {
                 Text(output.flatMap { $0.isEmpty ? nil : $0 } ?? tr("(no output)"))
