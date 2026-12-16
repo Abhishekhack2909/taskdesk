@@ -1580,7 +1580,7 @@ struct TaskListView: View {
                 Button(tr("Edit schedule"), systemImage: "pencil") { editSchedule = .init(taskId: t.id, jobId: jobId, cron: job.cron) }
                 Button(tr("Delete"), systemImage: "trash", role: .destructive) { deleteSchedule = .init(taskId: t.id, jobId: jobId) }
             }
-            rowMenu(t, own: own)
+            rowMenu(t, own: own, canArch: store.canArchive(t))
         }
     }
 
