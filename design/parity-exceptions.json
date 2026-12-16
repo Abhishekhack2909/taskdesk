@@ -137,7 +137,7 @@
       "longClick"
     ],
     "decision": "Main interface review 2026-12-16, exc-touch / browser.long-press",
-    "review": "The optional Android chip long-press handler acts on groups. Browser stage gestures and desktop context clicks have not changed."
+    "review": "Search unification across web, iOS and Android did not change browser touch gestures or desktop context clicks; the exception still applies."
   },
   "settings.passwords.bind-key": {
     "on": [
