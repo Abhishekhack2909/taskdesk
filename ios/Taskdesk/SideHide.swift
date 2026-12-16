@@ -1,7 +1,7 @@
 import Foundation
 
 /// Navigation sections the person can hide on this device (Settings › App › Sidebar, matching web/sidehide.ts).
-/// Inbox is computer-only, so the phone apps configure Later, Scheduled and To-dos (Bots follow Settings › Chats › Show Bots).
+/// Inbox has its own switch under App › Advanced and Bots follow Settings › Chats › Show Bots, so the phone apps configure Later, Scheduled and To-dos.
 enum SideRow: String, CaseIterable, Identifiable {
     case later
     case scheduled
