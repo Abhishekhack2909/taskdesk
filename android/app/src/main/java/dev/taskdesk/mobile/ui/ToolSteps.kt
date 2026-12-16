@@ -57,12 +57,20 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import kotlinx.coroutines.delay
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
 import dev.taskdesk.mobile.I18n
 import dev.taskdesk.mobile.StepSub
 import dev.taskdesk.mobile.ToolGroups
+import dev.taskdesk.mobile.ToolInputJson
 import dev.taskdesk.mobile.api.ChatEvent
 import dev.taskdesk.mobile.tr
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 /** The icon of each name the server gives (web/toolitem.ts ToolIcon); material-icons-core only. */
 fun toolIcon(icon: String?): ImageVector = when (icon) {
@@ -111,7 +119,7 @@ private fun SubMeta(sub: StepSub) {
 
 /** One step: closed, its icon and label; tap to see its arguments, command and output. */
 @Composable
-fun ToolStepRow(e: ChatEvent, live: Boolean = false) {
+fun ToolStepRow(e: ChatEvent, live: Boolean = false, onCopyInput: (suspend (ChatEvent) -> String)? = null) {
     val p = LocalPalette.current
     var open by rememberSaveable(e.id) { mutableStateOf(false) }
     val failed = ToolGroups.failed(e)
@@ -128,7 +136,7 @@ fun ToolStepRow(e: ChatEvent, live: Boolean = false) {
             if (failed) Dot(DotTone.bad, PartSize.sm, label = tr("A step failed"))
         }
         if (open && e.kind == "orchestrator") OrchestratorDetail(e, Modifier.padding(start = 20.dp))
-        else if (open) StepDetail(e, Modifier.padding(start = 20.dp))
+        else if (open) StepDetail(e, Modifier.padding(start = 20.dp), onCopyInput = onCopyInput)
     }
 }
 
@@ -161,9 +169,9 @@ private fun OrchestratorDetail(e: ChatEvent, modifier: Modifier) {
     }
 }
 
-/** An opened step: `key  value` lines, the command in a shell block, then the output. */
+/** An opened step: `key  value` lines, the command in a shell block, then the output; Copy gives the input as JSON. */
 @Composable
-private fun StepDetail(e: ChatEvent, modifier: Modifier) {
+private fun StepDetail(e: ChatEvent, modifier: Modifier, onCopyInput: (suspend (ChatEvent) -> String)? = null) {
     val p = LocalPalette.current
     if (e.act == "think") {
         // The agent's thinking: its text as written, no arguments (web/toolitem.ts THINKING_TOOL).
@@ -175,9 +183,36 @@ private fun StepDetail(e: ChatEvent, modifier: Modifier) {
         }
         return
     }
+    val clip = LocalClipboardManager.current
+    val scope = rememberCoroutineScope()
+    var copied by remember { mutableStateOf(false) }
+    LaunchedEffect(copied) { if (copied) { delay(1200); copied = false } }
     val block = Modifier.fillMaxWidth().background(p.surfaceStrong.copy(alpha = 0.6f), RoundedCornerShape(6.dp)).padding(8.dp)
     SelectionContainer(modifier) {
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            if (e.kind == "tool") {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(e.name.orEmpty(), style = MaterialTheme.typography.labelSmall, fontFamily = FontFamily.Monospace, color = p.inkFaint, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                    TextButton(
+                        onClick = {
+                            if (!e.args.isNullOrBlank()) {
+                                clip.setText(AnnotatedString(e.args))
+                                copied = true
+                            } else {
+                                scope.launch {
+                                    val json = onCopyInput?.invoke(e) ?: ToolInputJson.fallback(e)
+                                    clip.setText(AnnotatedString(json))
+                                    copied = true
+                                }
+                            }
+                        },
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                        modifier = Modifier.semantics { contentDescription = if (copied) tr("Copied") else tr("Copy the input as JSON") },
+                    ) {
+                        Text(if (copied) tr("Copied") else tr("Copy"), style = MaterialTheme.typography.labelSmall, color = if (copied) p.live else p.inkFaint)
+                    }
+                }
+            }
             for (row in e.kv.orEmpty()) Row(Modifier.padding(start = (12 * (row.d ?: 0)).dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(row.k, style = MaterialTheme.typography.labelSmall, color = p.inkFaint, modifier = Modifier.widthIn(max = 110.dp))
                 Text(ToolGroups.rowText(row), style = MaterialTheme.typography.labelSmall, color = p.inkMuted, maxLines = 6, overflow = TextOverflow.Ellipsis)
@@ -213,8 +248,8 @@ private fun StepDetail(e: ChatEvent, modifier: Modifier) {
 /** Tool calls in a row as one quiet line; tap to see each step. One step shows as that step. While the agent works on
  *  the last step, the line shows that step's label, pulsing. */
 @Composable
-fun ToolGroup(tools: List<ChatEvent>, live: Boolean = false) {
-    if (tools.size == 1) return ToolStepRow(tools[0], live)
+fun ToolGroup(tools: List<ChatEvent>, live: Boolean = false, onCopyInput: (suspend (ChatEvent) -> String)? = null) {
+    if (tools.size == 1) return ToolStepRow(tools[0], live, onCopyInput)
     val p = LocalPalette.current
     var open by rememberSaveable(tools.first().id) { mutableStateOf(false) }
     val last = tools.last()
@@ -233,7 +268,7 @@ fun ToolGroup(tools: List<ChatEvent>, live: Boolean = false) {
             if (tools.any(ToolGroups::failed)) Dot(DotTone.bad, PartSize.sm, label = tr("A step failed"))
         }
         if (open) Column(Modifier.padding(start = 20.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            tools.forEachIndexed { i, t -> ToolStepRow(t, live && i == tools.lastIndex) }
+            tools.forEachIndexed { i, t -> ToolStepRow(t, live && i == tools.lastIndex, onCopyInput) }
         }
     }
 }
