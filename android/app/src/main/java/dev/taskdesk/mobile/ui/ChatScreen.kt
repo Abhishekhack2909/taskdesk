@@ -271,6 +271,12 @@ fun ChatScreen(
     var draft by remember(task?.id) { mutableStateOf(task?.let { Drafts.get(ctx, it.id) }.orEmpty()) }
     LaunchedEffect(task?.id, draft) { task?.let { Drafts.set(ctx, it.id, draft) } }
     var menu by remember { mutableStateOf(false) }
+    var details by remember(boxId) { mutableStateOf(false) }
+    var terminal by remember(boxId) { mutableStateOf<Map<String, Any?>?>(null) }
+    var folderRef by remember(boxId) { mutableStateOf(false) }
+    var folderRefFromAt by remember(boxId) { mutableStateOf(false) }
+    val own = task != null && (task.owner == null || task.owner == me)
+    val canRun = own && previewApi != null && !offline && !archived && task?.incognito != true && (task?.place == null || task.place == "mac")
     var renaming by remember { mutableStateOf(false) }
     var picking by remember { mutableStateOf(false) }
     var working by remember { mutableStateOf(false) }
@@ -571,6 +577,12 @@ fun ChatScreen(
                                     if (task.incognito != true) DropdownMenuItem(text = { Text(tr("Clear conversation")) }, onClick = { menu = false; clear = true })
                                 }
                                 DropdownMenuItem(text = { Text(tr("Rename")) }, onClick = { menu = false; renaming = true })
+                                if (previewApi != null) {
+                                    DropdownMenuItem(text = { Text(tr("Chat details")) }, enabled = !offline, onClick = { menu = false; details = true })
+                                    if (developer && canRun) DropdownMenuItem(text = { Text(tr("Terminal in the chat folder")) }, onClick = {
+                                        menu = false; terminal = mapOf("kind" to "shell")
+                                    })
+                                }
                                 // Compact the session now (Claude Code's /compact), only while the agent is idle.
                                 if (developer && ChatMenu.compacts(task)) DropdownMenuItem(
                                     text = { Text(tr("Compact chat")) },
@@ -627,9 +639,23 @@ fun ChatScreen(
                 ReplyBox(
                     placeholder = dock.ask?.let { a -> a.input?.placeholder ?: tr("Answer") } ?: tr("Reply"),
                     text = draft,
-                    onText = { draft = it },
+                    onText = { next ->
+                        val grew = next.length == draft.length + 1
+                        draft = next
+                        if (grew && dev.taskdesk.mobile.FolderRefs.atTrigger(next) && previewApi != null && !offline && task?.incognito != true) {
+                            folderRefFromAt = true
+                            folderRef = true
+                        }
+                    },
                     files = files,
-                    onFiles = { files = it },
+                    onFiles = { next ->
+                        val added = if (next.size > files.size) next.drop(files.size) else emptyList()
+                        var n = files.count { isImageUri(ctx, it) }
+                        var updated = draft
+                        added.forEach { u -> if (isImageUri(ctx, u)) updated = Attachments.insertRef(updated, ++n) }
+                        draft = updated
+                        files = next
+                    },
                     canSend = !sending && !offline && task != null && !(slash && commands == null && slashError == null),
                     voice = voiceOn,
                     // The box answers the open question card (askId), as on the web; else a plain reply. Text that was not
@@ -652,6 +678,12 @@ fun ChatScreen(
                     focus = boxFocus,
                     box = boxId,
                     onDictate = { wav -> reply.dictate(wav) { t -> if (t.isNotBlank()) draft = if (draft.isBlank()) t else draft.trimEnd() + " " + t } },
+                    onFolderRef = if (previewApi != null && !offline && task?.incognito != true) ({ folderRefFromAt = false; folderRef = true }) else null,
+                    onInsertRef = { n -> draft = Attachments.insertRef(draft, n) },
+                    onRemoveImage = { n -> draft = Attachments.dropRef(draft, n) },
+                    modelTrigger = if (task != null && !archived && task.incognito != true && developer) ({
+                        ModelTrigger(task, models, providers) { actions.loadModels(); picking = true }
+                    }) else null,
                 )
             }
         },
@@ -715,6 +747,13 @@ fun ChatScreen(
                     },
                     onOpenSchedule = if (task?.workflow != null && botSheet != null) ({ working = true }) else null,
                 )
+            }
+            if (canRun && e.kind == "assistant") {
+                e.shellBlocks.orEmpty().forEachIndexed { index, block ->
+                    OutlinedButton(onClick = { terminal = mapOf("kind" to "block", "eventId" to e.id, "block" to block) }) {
+                        Text(tr("Run") + " " + (index + 1) + " · " + block.lineSequence().first().take(44), maxLines = 1)
+                    }
+                }
             }
             // A voice message on the service: Cancel while it transcribes, Transcribe again once it failed, was
             // cancelled or heard nothing (POST voice-cancel / voice-retry {event}; VoiceRules.kt, as on the web; #1254).
@@ -876,7 +915,10 @@ fun ChatScreen(
                         when (c.kind) {
                             "done" -> OpenDoneCard(c, openCards)
                             "stack" -> StackDockCard(c, StackActions(openCards.stackPick, openCards.stackUndo, openCards.openUrl, openCards.stackAsk, openCards.stackClose))
-                            else -> OpenAskCard(c, openCards)
+                            else -> OpenAskCard(c, openCards, if (canRun) { index ->
+                                val cmd = c.commands.orEmpty()[index]
+                                terminal = mapOf("kind" to "secret", "askId" to c.id, "index" to index, "command" to cmd.command)
+                            } else null)
                         }
                     }
                 }
@@ -884,6 +926,14 @@ fun ChatScreen(
         }
         }
     }
+    }
+    if (previewApi != null && task != null) {
+        if (details) ChatDetails(previewApi, task, own, developer, places.find { it.id == ChatMenu.current(task) }?.name ?: task.place ?: tr("Default")) { details = false }
+        terminal?.let { request -> PhoneTerminal(previewApi, task.id, request) { terminal = null } }
+        if (folderRef) FolderRefPicker(previewApi, task.cwd, onPick = { label ->
+            draft = dev.taskdesk.mobile.FolderRefs.insertFolder(draft, label, folderRefFromAt)
+            folderRefFromAt = false
+        }, onDismiss = { folderRef = false; folderRefFromAt = false })
     }
     if (working && task != null) botSheet?.invoke { working = false }
     if (remindAt && task != null) RemindAtDialog(onPick = { at -> remindAt = false; actions.later(at) }, onDismiss = { remindAt = false })

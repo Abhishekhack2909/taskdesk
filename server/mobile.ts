@@ -14,6 +14,7 @@ import { execFile, execFileSync } from 'node:child_process';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import type { Duplex } from 'node:stream';
 import { slashList } from '../web/slash.ts';
+import { shellBlocks } from './phoneterminal.ts';
 import { isPlanTool } from '../web/plan.ts';
 import { THINK_PHONE_MAX } from './thinking.ts';
 import { cut, isThinking, QUIET_TOOLS, toolArgs, toolItem } from '../web/toolitem.ts';
@@ -341,6 +342,10 @@ export function slimEvents(list: ChatEvent[], opts: WithItemsOptions = {}) {
 }
 /** What a phone gets of one event: a tool's step without its whole input and output. */
 function slimEvent(e: ChatEvent) {
+  if (e.kind === 'assistant') {
+    const blocks = shellBlocks(e);
+    return blocks.length ? { ...e, shellBlocks: blocks } : e;
+  }
   // A visual (the agent's widget, up to 200 KB of HTML): the phone apps show its card and open its page in the
   // preview (`url`, web/linkcard.ts), so the HTML stays on the server.
   if (e.kind === 'activity' && e.act === 'widget' && 'html' in e) {
@@ -377,6 +382,8 @@ const TASK_ACTIONS = new Set(['reply', 'react', 'send-now', 'cancel-queued', 'ex
   'delete', 'rewind-preview', 'rewind', 'fork', 'side', 'context', 'slash', 'handover',
   // A Bot from the phone (docs/bots.md): its settings and End Bot, a rename, and its routines (pause, resume, run now).
   'bot', 'rename', 'pause-job', 'resume-job', 'run-job',
+  // Edit only the time (name-job can also set shell gates). Terminal sessions are bound to this task and person.
+  'schedule-time', 'unschedule', 'brief', 'phone-terminal', 'phone-terminal-read', 'phone-terminal-input',
   // Take a Bot over that its owner offered to the person, or say no (handover.ts checks it is their own click; the
   // phone's bearer token is the person's, never an agent's).
   'take-bot',
@@ -403,10 +410,12 @@ export function isRevealPath(parts: string[]): boolean {
   return parts.join('/') === REVEAL_PATH.slice(1);
 }
 
-/** Which API calls the phone may make. Everything else (terminals, commands, settings, place setup) stays on the computer. */
+/** Which API calls the phone may make. Unrestricted terminal attachment, commands and place setup stay on the computer. */
 export function allowed(method: string, parts: string[]): boolean {
   if (parts[0] !== 'api') return false;
-  if (parts[1] === 'folders' && parts.length === 2) return method === 'GET';
+  if (parts[1] === 'folders' && (parts.length === 2 || (parts.length === 3 && parts[2] === 'sub'))) return method === 'GET';
+  // Chat details: use the same per-task permissions as the web. Files and changes require terminal rights.
+  if (parts[1] === 'tasks' && parts.length === 4 && ['info', 'files', 'changes', 'linear', 'published', 'panel'].includes(parts[3])) return method === 'GET';
   // A task's chat as a Markdown file (Export as Markdown; the route checks that the person may read the task).
   if (parts[1] === 'tasks' && parts.length === 4 && parts[3] === 'export.md') return method === 'GET';
   // Who the phone acts as and the people on a shared server (owners and authors in the list and chat).
@@ -963,7 +972,8 @@ export function mobileHandler(api: ApiHandler, media: Handler, whois: Whois = ta
         // running twice (idempotency.ts; docs/mesh.md "Requests and the connection").
         // A key's value (Keys › Show/Copy) is a read with nothing to repeat: it skips the kept answers, so the value is
         // never held in memory for a repeat.
-        if (isRevealPath(parts)) return allowed(method, parts) ? api(ctx, req, res, url) : json(res, 404, { error: 'Not found' });
+        // Terminal snapshots are reads with the session key in the body. Never retain their output for a retry.
+        if (isRevealPath(parts) || (parts[1] === 'tasks' && parts[3] === 'phone-terminal-read')) return allowed(method, parts) ? api(ctx, req, res, url) : json(res, 404, { error: 'Not found' });
         return idempotent(ctx.person ?? '', req, res, () => {
           if (parts[0] === 'api' && parts[1] === 'push' && parts.length <= 3 && method === 'POST') return pushRoute(ctx, req, res, parts[2]);
           if (parts[0] === 'api' && parts[1] === 'vault' && parts.length <= 5) return vaultRoute(ctx, req, res, method, parts);
