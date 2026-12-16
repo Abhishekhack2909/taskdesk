@@ -237,7 +237,9 @@ targets:
       - path: ../shared/items/originsummary.cases.json  # the Automation row's summary, the same cases as shared/items/originsummary.test.ts
         buildPhase: resources
       - path: ../shared/items/stepnote.cases.json  # orchestrator notes, commands and compactions, the same cases as shared/items/stepnote.test.ts
+        buildPhase: resources
       - path: ../shared/items/activityitem.cases.json  # activity rows, the same cases as shared/items/activityitem.test.ts
+        buildPhase: resources
       - path: ../shared/items/stepsub.cases.json  # a subagent's progress on its step, the same cases as shared/items/stepsub.test.ts
         buildPhase: resources
       - path: ../shared/contracts/chatitem.cases.json  # the chat items as the server sends them (Gen/ChatItem.swift), the same cases as shared/contracts/contracts.test.ts
