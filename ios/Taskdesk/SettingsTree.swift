@@ -84,6 +84,8 @@ enum SettingsTree {
         static let workingSeparately = "Show working chats separately" // i18n-ignore
         static let showBots = "Show Bots" // i18n-ignore
         static let onlyMine = "Only my chats" // i18n-ignore
+        static let inChat = "In the chat" // i18n-ignore
+        static let chatSteps = "Steps in the chat" // i18n-ignore
         static let needsYou = "Needs you" // i18n-ignore
         static let sortByUrgency = "Sort by urgency" // i18n-ignore
         static let nextTask = "Open the next chat after a decision" // i18n-ignore
@@ -94,6 +96,7 @@ enum SettingsTree {
         static let namesInAppLanguage = "Chat names in the app's language" // i18n-ignore
         static let groups = [
             Group(title: taskList, rows: [workingSeparately, showBots, onlyMine]),
+            Group(title: inChat, rows: [chatSteps]),
             Group(title: needsYou, rows: [sortByUrgency, nextTask, quietFyi]),
             Group(title: newTasks, rows: [defaultFolder, sameTask, namesInAppLanguage]),
         ]
@@ -442,6 +445,7 @@ enum SettingsTree {
     /// Settings › Agent browser (`AgentBrowserView`).
     enum Browser {
         static let liveView = "Live view" // i18n-ignore
+        static let homeIp = "Home IP" // i18n-ignore
         static let exits = "Network exit per site" // i18n-ignore
         static let signOut = "Sign out after each chat" // i18n-ignore
         /// On the child pages Network exit per site and Sign out after each task (not in the spec).
@@ -452,7 +456,7 @@ enum SettingsTree {
         static let yourChrome = "Your Chrome" // i18n-ignore
         static let retryBrowser = "Retry failed browser steps on my computer" // i18n-ignore
         static let groups = [
-            Group(title: "", rows: [liveView, exits, signOut]),
+            Group(title: "", rows: [liveView, homeIp, exits, signOut]),
             Group(title: yourChrome, rows: [yourChrome, retryBrowser]),
         ]
     }

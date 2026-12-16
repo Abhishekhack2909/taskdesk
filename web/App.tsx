@@ -41,7 +41,7 @@ import { here, hubLabel, isServerMode, setMode } from "./mode.ts";
 import { RecordingPill, VOICE_CANCEL, VOICE_RETRY, VOICE_SETTING } from "./Voice.tsx";
 import { getCaps, has, setCaps, type Caps, type ServerCaps } from "./caps.ts";
 import { canNotify, newInNeedsInput, notifyNew, notifyTeammate } from "./notify.ts";
-import { chime, SOUND_OFF_KEY } from "./sound.ts";
+import { chime, SOUND_OFF_KEY, soundOnAt } from "./sound.ts";
 import { SoundPick } from "./SoundPick.tsx";
 import { agentCommandAllowed, agentTarget, openOnRaise } from "./stayput.ts";
 import { clearShown, ensureWebPush, onWebPushOpen } from "./webpush.ts";
@@ -50,8 +50,8 @@ import { type Draft, notStarted, readWaiting, rescueStart, saveWaiting } from ".
 import { NEW_TASK_FOCUS, NewSession, newTaskId, openRepeat, type NewTask } from "./NewSession.tsx";
 import { cancelableVoice, retryableVoice, type Recording } from "./voice.ts";
 import { joinSaid, type Dictated } from "./voicetext.ts";
-import { I, RowMark } from "./icons.tsx";
-import { ROW_WORD_TEXT, rowKind, rowMark, rowMarkLabel, rowWord } from "./rowstatus.ts";
+import { I } from "./icons.tsx";
+import { ROW_WORD_TEXT, rowKind, rowMark, rowMarkText, rowWord } from "./rowstatus.ts";
 import { BotFace } from "./BotFace.tsx";
 import { ago, duration, folderName } from "./md.tsx";
 import { agoText } from "./ago.ts";
@@ -73,7 +73,7 @@ import { archiveKey, botAway, fixedBotListed, needsYou, needsYouShown, quietAway
 import { LinkPicker, taskLinks } from "./LinkPicker.tsx";
 import { TerminalPane } from "./TerminalLazy.tsx";
 import type { TermSpec } from "./Terminal.tsx";
-import { ChangesView, FilesView, dropFiles, openFilesOf, openInFiles, useOpenFiles } from "./SidePane.tsx";
+import { ChangesView, FilesView, dropFiles, focusChangeFile, openFilesOf, openInFiles, useOpenFiles } from "./SidePane.tsx";
 import { LocalBrowserList } from "./LocalBrowserList.tsx";
 import { localBrowserKind, localBrowserName, localBrowserTabName, mergeSeen, pageToOpen } from "./localbrowser.ts";
 import { OPEN_FILE_EVENT, chatPath, type OpenFileDetail } from "./filetree.ts";
@@ -98,11 +98,9 @@ import { HANDOVER_EVENT, OFFER_HEAD, handoverShown, offeredToMe, withOffers } fr
 import { Avatar } from "./Team.tsx";
 import { AccountRow } from "./AccountRow.tsx";
 import { getLang, langOf, serverText, setLang, t as tr, useLang, type Lang, uiLocale, whenAt } from "./i18n.ts";
-import { ProviderWizard } from "./ProviderWizard.tsx";
 import { LOAD_MACHINE, LoadPage } from "./Load.tsx";
 import { Logins, SIGNIN_CHANNEL, SIGNIN_POPUP, popupFor } from "./Logins.tsx";
-import { CHROME_BRIDGE_EVENT, MAC_EVENT, MacDialog, ComputerPlacement, YourChrome, PendingComputerNotice, SITE_LOGINS_EVENT, closingText, openMacLog, SiteLoginRequests, MAC_TASKS, USE_MAC, refreshMac, useMac } from "./Mac.tsx";
-import { PeoplePage } from "./People.tsx";
+import { CHROME_BRIDGE_EVENT, MAC_EVENT, MacDialog, ComputerPlacement, YourChrome, PendingComputerNotice, SITE_LOGINS_EVENT, closingText, openMacLog, SiteLoginRequests, useApprovalPrompts, MAC_TASKS, USE_MAC, refreshMac, useMac } from "./Mac.tsx";
 import { BugReport, type ReportOpen } from "./BugReport.tsx";
 import { clientInfo, statusText, takeScreenshot } from "./bugreport.ts";
 import type { BugReportRow, PairedMacRow, PwComputer, ServerUpdate, UpdateChannel, VersionInfo } from "./api.ts";
@@ -119,23 +117,21 @@ import { AppsBox, appsToShow } from "./AppsBox.tsx";
 import { FEATURES, featureOfSection, featureOn, passwordsEntry, type Feature, type FeatureSettings } from "./features.ts";
 import { WhatsAppPage, waStateText } from "./WhatsApp.tsx";
 import { MessengerPage } from "./Messenger.tsx";
+import { IssuesSkeleton } from "./skeletons.tsx";
 import { SetupRail, useSetupChecklist } from "./SetupChecklist.tsx";
 import { newSecret, OPEN_PASSWORDS, OPEN_SECRET } from "./secretlink.tsx";
 import { GithubSettings } from "./GithubSettings.tsx";
-import { ImportComputer } from "./ImportComputer.tsx";
 import { vaultAction } from "./PasswordVaults.tsx";
 import { LiveAccesses, endLive, useLiveAccesses } from "./LiveAccess.tsx";
 import { liveLine, liveName } from "./liveaccess.ts";
 import { SETUP_ITEMS_EVENT, progress, setupBoxShown, showSetup } from "./setupItems.ts";
 import { connectPrompt, type CatalogEntry } from "./connectorCatalog.ts";
 import { NEW_TODO, TODOS_EVENT, YourTodos } from "./Todos.tsx";
-import { DONE_WINDOWS, GROUPINGS, ORDER_FIELDS, WHO } from "./issues.ts";
-import { TodoImportPage, TodosSettingsPage } from "./TodoSettings.tsx";
+import { DONE_WINDOWS, GROUPINGS, ORDER_FIELDS, TODOS_DISPLAY, TODOS_GROUP, TODOS_ORDER, TODOS_WHO, WHO } from "./issues.ts";
 import { FolderPick, SideSort } from "./SideSort.tsx";
 import { SessionMenu } from "./SessionMenu.tsx";
 import { boldRow, isUnread } from "./unread.ts";
 import { DEFAULT_SIDEBAR, NO_FOLDER, addFolder, moveToFolder, sectionize, sidebarEntries, sidebarOf, updateProject, withGroupProjects } from "./sidesort.ts";
-import { IssuesPage, TODOS_DISPLAY, TODOS_GROUP, TODOS_ORDER, TODOS_WHO } from "./Issues.tsx";
 import { Badge as InboxBadge, INBOX_EVENT, InboxList, InboxNoSession, InboxThreadPane, inboxOpensChannels, useInbox } from "./InboxPage.tsx";
 import { SendingToast, UndoSendRow } from "./SendTiming.tsx";
 import { DefaultFolderRow } from "./DefaultFolder.tsx";
@@ -151,8 +147,9 @@ import { WORK_EVENT, type WorkEvent, type WorkTab } from "./WorkList.tsx";
 import { BotSettings, BotsBoard, BotsSide, BotTiles, companiesOf, unitsOf, TEMPLATES, type BotTemplate } from "./Bots.tsx";
 import { archivedBots, botsBehind } from "./botlist.ts";
 import type { BuildExtra } from "./HireBot.tsx";
-import { Badge, Button, CloseX, Dot, Empty, IconButton, Notice, Segmented, SetRowsSkeleton, Kbd } from "./ui.tsx";
+import { Badge, Button, CloseX, Count, Dot, Empty, IconButton, Notice, Segmented, Select, SetRowsSkeleton, SidebarRow, StatusMark, Kbd } from "./ui.tsx";
 import { ChatSkeleton, SidebarDrawersSkeleton, SidebarTasksSkeleton } from "./skeletons.tsx";
+import { CHAT_STEPS, chatStepsMode, chatStepsOf, type ChatSteps } from "./turnfold.ts";
 import { Input } from "./components/ui/input.tsx";
 import { FolderHead, MAX_FOLDER_DEPTH } from "./BotFolders.tsx";
 import { builderPrompt } from "./botdir.ts";
@@ -244,6 +241,12 @@ const BrowserSitesPage = lazyPage(() => import("./AgentBrowser.tsx").then((m) =>
 const HomeIpPage = lazyPage(() => import("./AgentBrowser.tsx").then((m) => m.HomeIpPage));
 const SignOutSitesPage = lazyPage(() => import("./AgentBrowser.tsx").then((m) => m.SignOutSitesPage));
 const HireBot = lazyPage(() => import("./HireBot.tsx").then((m) => m.HireBot), <PageSkeleton kind="hire" />);
+const IssuesPage = lazyPage(() => import("./Issues.tsx").then((m) => m.IssuesPage), <IssuesSkeleton />);
+const TodosSettingsPage = lazyPage(() => import("./TodoSettings.tsx").then((m) => m.TodosSettingsPage));
+const TodoImportPage = lazyPage(() => import("./TodoSettings.tsx").then((m) => m.TodoImportPage));
+const ProviderWizard = lazyPage(() => import("./ProviderWizard.tsx").then((m) => m.ProviderWizard), false);
+const PeoplePage = lazyPage(() => import("./People.tsx").then((m) => m.PeoplePage));
+const ImportComputer = lazyPage(() => import("./ImportComputer.tsx").then((m) => m.ImportComputer));
 
 /** The service says my settings changed (a `settings` message over the WebSocket): read them again. */
 const SETTINGS_EVENT = "taskdesk:settings";
@@ -391,6 +394,12 @@ function ChatLogo({ id }: { id: "whatsapp" | "telegram" | "slack" | "discord" | 
 /** The project of Taskdesk's fixed Bots in the sidebar's Bots view (an id, kept in English like All Bots' group). */
 const PERSONAL_PROJECT = "Personal"; // i18n-ignore: an id, shown with tr()
 
+declare global {
+  interface Window {
+    taskdeskFirstList?: { at: number; me: Promise<unknown>; tasks: Promise<unknown> };
+  }
+}
+
 export function App() {
   const [serverTasks, setTasks] = useState<Task[]>([]);
   // Every action shows at once; the service gets it in the background (web/optimistic.ts).
@@ -522,7 +531,7 @@ export function App() {
         const ahead = q.ahead.has(next);
         q.ahead.delete(next);
         const tail = ahead && next !== selectedRef.current;
-        api.eventsTail(next, tail ? CHAT_TAIL : CHAT_PAGE)
+        api.eventsTail(next, tail ? CHAT_TAIL : CHAT_PAGE, { folded: stepsModeRef.current === "fold" })
           .then(({ events: evs, older, version, from }) => {
             if (tail && older > 0) partialRef.current.add(next);
             else partialRef.current.delete(next);
@@ -597,7 +606,7 @@ export function App() {
     if (!o?.from) return Promise.resolve();
     const from = o.from;
     const atRequest = storedChat(id);
-    const p = api.eventsBefore(id, from, CHAT_PAGE)
+    const p = api.eventsBefore(id, from, CHAT_PAGE, { folded: stepsModeRef.current === "fold" })
       .then((page) => {
         if (olderOf(id)?.from !== from) return;
         const live = versionsRef.current.get(id);
@@ -910,6 +919,8 @@ export function App() {
   // Side products as modules (features.ts, Settings › Optional features): off until in use, or as the person set them.
   const [featureSet, setFeatureSet] = useState<FeatureSettings>({});
   const [featuresLoaded, setFeaturesLoaded] = useState(false);
+  // "Steps in the chat" (web/turnfold.ts): the person's own choice (null: by the Developer switch).
+  const [chatStepsSet, setChatStepsSet] = useState<ChatSteps | null>(null);
   // A task of the person ran in a git folder (settings `gitSeen`): Developer shows by itself.
   const [gitSeen, setGitSeen] = useState(false);
   const [pwCount, setPwCount] = useState(0);
@@ -934,6 +945,18 @@ export function App() {
   const passwordsOn = server && featOn("passwords");
   // Developer (features.ts): folders, branches, the terminal, changes, places and model details. Off for everyday use.
   const devOn = featOn("developer");
+  const stepsMode = chatStepsMode(chatStepsSet, featureSet.developer);
+  const stepsModeRef = useRef<ChatSteps>(stepsMode);
+  stepsModeRef.current = stepsMode;
+  const setChatSteps = (m: ChatSteps) => {
+    const was = chatStepsSet;
+    setChatStepsSet(m);
+    stepsModeRef.current = m;
+    if (m === "all" && selectedRef.current && (storedChat(selectedRef.current) ?? []).some((e) => e.kind === "fold")) {
+      loadEvents(selectedRef.current, true, true);
+    }
+    api.saveSettings({ chatSteps: m }).catch((e: Error) => (setChatStepsSet(was), flash(e.message)));
+  };
   useEffect(() => {
     document.documentElement.dataset.dev = devOn ? "1" : "0";
   }, [devOn]);
@@ -963,13 +986,15 @@ export function App() {
   // must not leave the app in single-user mode (no Mine / Everyone, no owners) until the next app restart.
   const [me, setMeState] = useState<Me | null>(null);
   const meRef = useRef<Me | null>(null);
-  const loadMe = useCallback(() => {
+  const loadMe = useCallback((first?: Window["taskdeskFirstList"]) => {
     let tries = 0;
     let timer: ReturnType<typeof setTimeout> | null = null;
     let stopped = false;
     const run = () => {
-      api
-        .me()
+      const bootMe = first && tries === 0
+        ? first.me.then((m) => (m && typeof m === "object" && !Array.isArray(m) ? (m as Me) : api.me()))
+        : api.me();
+      bootMe
         .then((m) => {
           if (stopped) return;
           // A shared server does not turn single-user: an answer without a person there is a passing glitch, keep who I am.
@@ -977,6 +1002,13 @@ export function App() {
           meRef.current = m;
           setMe(m);
           setMeState(m);
+          // Wait for the Mine filter. The first connect stops this load before revalidating, so a
+          // late boot response can never undo a live delete or overwrite a newer list.
+          if (first) first.tasks.then((list) => {
+            if (stopped || !Array.isArray(list)) return;
+            setTasks((live) => mergeLoaded(live, list, first.at, false));
+            setLoaded(true);
+          });
         })
         .catch(() => {
           if (!stopped && tries++ < 20) timer = setTimeout(run, Math.min(30_000, 1000 * 2 ** Math.min(tries, 5)));
@@ -989,7 +1021,8 @@ export function App() {
     };
   }, []);
   useEffect(() => {
-    let stop = loadMe();
+    let stop = loadMe(window.taskdeskFirstList);
+    delete window.taskdeskFirstList;
     const again = () => {
       stop();
       stop = loadMe();
@@ -1026,8 +1059,13 @@ export function App() {
   // step, a reply) stays open.
   const [autoNext, setAutoNext] = useState(() => store.get("autoNext") === "1");
   const [keyHints, setKeyHints] = useState(() => store.get(KEY_HINTS_OFF) !== "0");
-  // "Sound when a chat needs you" (this device, on by default): a short chime when a task newly lands in Needs you.
-  const [soundOn, setSoundOn] = useState(() => store.get(SOUND_OFF_KEY) !== "1");
+  // "Sound when a chat needs you" (this device, off by default; on for devices that had it before, soundOnAt): a short
+  // chime when a task newly lands in Needs you.
+  const [soundOn, setSoundOn] = useState(() => {
+    const s = soundOnAt(store.get);
+    if (s.keep) store.set(SOUND_OFF_KEY, s.keep);
+    return s.on;
+  });
   const soundRef = useRef(soundOn);
   soundRef.current = soundOn;
   const autoNextRef = useRef(autoNext);
@@ -1142,6 +1180,7 @@ export function App() {
         setNamesInAppLang(!!s.namesInAppLanguage);
         setFeatureSet(s.features ?? {});
         setFeaturesLoaded(true);
+        setChatStepsSet(chatStepsOf(s.chatSteps));
         setGitSeen(s.gitSeen === true);
         setFullContext(s.fullContext === true);
         setBringToFront(s.bringToFront === true);
@@ -1934,7 +1973,7 @@ export function App() {
     window.addEventListener("taskdesk:flash", on);
     return () => window.removeEventListener("taskdesk:flash", on);
   }, []);
-  /** An owner-only action on a teammate's task: say who may, and do nothing. */
+  /** For action handlers only. During render use canDo directly, since flash updates state. */
   const denied = useCallback(
     (t: Task | null | undefined, action: OwnerAction) => {
       if (!t || canDo(t, action)) return false;
@@ -3629,19 +3668,22 @@ export function App() {
   // then the neighbours of the open task and the top of the current list. Opening one of them is then instant, also
   // when the service runs on a server. Live events keep the loaded chats current over the WebSocket.
   useEffect(() => {
-    if (!connected || !loaded) return;
+    if (!loaded) return;
     const want: string[] = [];
     // The open task only while the list has it: the one saved at the last start can be gone by now (chatload.ts).
+    // Load the open chat as soon as the list arrives without waiting for the live socket; ws.onopen syncs any delta.
     const open = openChatToLoad(selected, (id) => tasksAll.some((t) => t.id === id));
     if (open) want.push(open);
     // The open Inbox thread's own session (its chat shows beside the thread).
     if (task && task.id !== selected) want.unshift(task.id);
     // The side chat in the side panel's Side chat tab: in full, like the open task.
     if (sideChatId) want.unshift(sideChatId);
-    for (const t of filterTasks(tasks, who)) if (viewFor(t, mp ? myId() : null, now) === "input") want.push(t.id);
-    const i = list.findIndex((t) => t.id === selected);
-    if (i >= 0) for (const d of [1, -1, 2, -2]) if (list[i + d]) want.push(list[i + d].id);
-    for (const t of list.slice(0, PREFETCH_TOP)) want.push(t.id);
+    if (connected) {
+      for (const t of filterTasks(tasks, who)) if (viewFor(t, mp ? myId() : null, now) === "input") want.push(t.id);
+      const i = list.findIndex((t) => t.id === selected);
+      if (i >= 0) for (const d of [1, -1, 2, -2]) if (list[i + d]) want.push(list[i + d].id);
+      for (const t of list.slice(0, PREFETCH_TOP)) want.push(t.id);
+    }
     for (const id of want) {
       const open = id === selected || id === task?.id || id === sideChatId;
       if (!hasChat(id)) loadEvents(id, open, false, !open);
@@ -4012,7 +4054,7 @@ export function App() {
         archiveRow(t);
         return;
       }
-      if (denied(t, "archive")) return;
+      if (denied(t, "schedule")) return;
       const jobs = t.workflow?.jobs ?? [];
       if (jobs.length) {
         setTasks((live) => live.map((x) => (x.id === t.id ? { ...x, workflow: null } : x)));
@@ -4673,6 +4715,7 @@ export function App() {
 
   // Live accesses (approved, still running): one ⌘K "End now" each (LiveAccess.tsx).
   const liveNow = useLiveAccesses();
+  const prompts = useApprovalPrompts(server);
   const commands = useMemo(() => {
     // The open task's window: its own (⇧K), else the person's Compact at.
     const taskFull = task?.contextWindow ? task.contextWindow >= 1_000_000 : fullContext;
@@ -6153,12 +6196,28 @@ export function App() {
           ? []
           : [{ id: "try-demo", label: tr("Try the demo"), group: "Taskdesk", hint: undefined, run: () => void window.open("/demo.html", "_blank", "noopener") }]),
       // End now for each live access (protected accounts, website logins, the computer): ending only takes rights away.
+      ...prompts.visible.map((r, i) => ({
+        id: `approval-later-${r.id}`,
+        label: tr("Review approval later") + " · " + r.taskTitle,
+        group: "Taskdesk",
+        hint: r.reason,
+        keys: i === 0 ? "⌥L" : undefined,
+        run: () => prompts.putOff(r.id),
+      })),
       ...liveNow.map((a) => ({
         id: `live-end-${a.id}`,
         label: tr("End now: {what}", { what: liveName(a, tr) }),
         group: "Taskdesk",
         hint: liveLine(a, tr, (ms) => new Date(ms).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })),
         run: () => void endLive(a).then(() => flash(tr("Ended."))).catch((e) => flash((e as Error).message)),
+      })),
+      // "Steps in the chat" (Settings › App): one command per mode, the one in effect marked.
+      ...CHAT_STEPS.map((c) => ({
+        id: `chat-steps-${c.id}`,
+        label: tr("Steps in the chat: {mode}", { mode: tr(c.label) }),
+        group: "Taskdesk",
+        hint: c.id === stepsMode ? tr("On") : undefined,
+        run: () => setChatSteps(c.id),
       })),
     ];
     // Groups stay English above (they order the list); the palette shows them in the person's language.
@@ -6168,6 +6227,7 @@ export function App() {
     switchNote?.computer.host,
     openSwitch,
     liveNow,
+    prompts,
     sidebarSort.projects,
     sidebarSort.sort,
     route,
@@ -6251,6 +6311,7 @@ export function App() {
     phone,
     lang,
     changeLanguage,
+    stepsMode,
   ]);
   const runCmd = useCallback(
     (id: string) => {
@@ -7122,6 +7183,11 @@ export function App() {
               <SetSwitch label={tr("Show Bots")} tip={tr("Bots: chats with a schedule that wake up on their own; off hides them for you, your Bots keep waking up")} on={showBots} onChange={toggleShowBots} />
               {mp && <SetSwitch label={tr("Only my chats")} keys="⇧O" tip={tr("Hides the Mine / Everyone switch; your own setting")} on={onlyMine} onChange={toggleOnlyMine} />}
             </SetGroup>
+            <SetGroup title={tr("In the chat")}>
+              <SetRow label={tr("Steps in the chat")} tip={tr("How much of the agent's work the chat shows: a finished turn as one line, every step, or only messages and cards")}>
+                <Select ariaLabel={tr("Steps in the chat")} value={stepsMode} onChange={(v) => setChatSteps(v as ChatSteps)} options={CHAT_STEPS.map((c) => ({ value: c.id, label: tr(c.label) }))} />
+              </SetRow>
+            </SetGroup>
             <SetGroup title={tr("Needs you")}>
               <SetSwitch label={tr("Sort by urgency")} tip={tr("Quietly puts the most important chats in Needs you at the top")} on={smartOrder} onChange={(on: boolean) => { record(tr(on ? "{name} on" : "{name} off", { name: tr("Sort by urgency") }), () => (setSmartOrder(!on), api.saveSettings({ smartOrder: !on }))); setSmartOrder(on); void api.saveSettings({ smartOrder: on }); }} />
               <SetSwitch label={tr("Open the next chat after a decision")} tip={tr("After Archive, a merge or a reminder the chat in Needs you that waits longest opens at once; a chat that goes on stays open; this device")} on={autoNext} onChange={toggleAutoNext} />
@@ -7574,6 +7640,7 @@ export function App() {
   };
   const chatEl = task ? (
     <Chat
+      stepsMode={stepsMode}
       key={task.id}
       task={task}
       setupSession={setupTaskOpen}
@@ -7616,11 +7683,13 @@ export function App() {
       }
       }
       onShell={() => openShell()}
+      onOpenChanges={!task.incognito && canDo(task, "terminal") ? () => openTool(instanceOf(task.id, "changes")) : undefined}
       shellInPanel={devOn}
       onExport={() => void exportMarkdown(task)}
       onTogglePanel={togglePanel}
       sidePanelOpen={!!panelOpen}
       onToggleSidePanel={toggleSidePanel}
+      onOpenDiff={devOn && !task.incognito && canDo(task, "terminal") ? (filePath) => { focusChangeFile(task.id, filePath); openTool(instanceOf(task.id, "changes")); } : undefined}
       closedPreview={closedPreview}
       onReopenPreview={togglePreview}
       onServerBrowser={server ? () => setBrowserOpen({ url: task && isMine(task) ? openBrowserAsk(task, events) : undefined }) : undefined}
@@ -7634,6 +7703,7 @@ export function App() {
           : undefined
       }
       onSwitchAccount={() => setAccounts(true)}
+      onMoveTask={placesShown && !task.incognito && canDo(task, "place") ? () => setPlacesOpen(true) : undefined}
       top={(() => {
         const b = task.bot || task.channel ? bots.find((x) => x.id === task.id) : undefined;
         const activeSched = !task.bot && !task.channel ? (task.workflow?.jobs ?? []).filter((j) => !j.paused) : [];
@@ -7706,6 +7776,7 @@ export function App() {
   // person works in it (chatowner.ts). Mounted only while the tab shows.
   const sideChatEl = sideChat && mainTask ? (
     <Chat
+      stepsMode={stepsMode}
       key={sideChat.id}
       embedded
       task={sideChat}
@@ -7734,6 +7805,7 @@ export function App() {
       onPick={(r, askId, note) => pick(r, askId, note, sideChat)}
       onRemind={(until, from) => void setReminder(until, from, sideChat)}
       onRemindCustom={() => flash(tr("Pick a time in the main chat (H) or on the card's remind options."))}
+      onOpenChanges={!mainTask.incognito && canDo(mainTask, "terminal") ? () => openTool(instanceOf(mainTask.id, "changes")) : undefined}
       onNextMany={(idx, note) => void pickNextMany(idx, note, sideChat)}
       onExplain={(cardId, index, text) => {
         void api.explain(sideChat.id, cardId, index, text).catch((e: Error) => flash(tr("Not sent: {error}", { error: e.message })));
@@ -7748,6 +7820,7 @@ export function App() {
       onExport={() => void exportMarkdown(sideChat)}
       onTogglePanel={togglePanel}
       onSwitchAccount={() => setAccounts(true)}
+      onMoveTask={placesShown && !sideChat.incognito && canDo(sideChat, "place") ? () => setPlacesOpen(true) : undefined}
       onOpenTask={openLinkedTask}
     />
   ) : null;
@@ -7986,6 +8059,8 @@ export function App() {
   // One sidebar row: the main list and the folded sections use the same layout.
   const rowFor = (t: Task, head: string | null, drawer = false, botProject?: string, drawerId?: string) => {
       const v = viewOf(t, now);
+      const mark = rowMark(t, v, needsYou(t));
+      const markText = tr(rowMarkText(t, mark));
       const run = nextRun(t);
       const theirs = mp && !isMine(t);
       const shown = splitIssueKey(serverText(t.title));
@@ -8076,13 +8151,13 @@ export function App() {
         >
           {isCurrentChat && <span className="srow-selection" aria-hidden="true" />}
           {botDrag && <span className="srow-grip" aria-hidden="true"><I.grip /></span>}
-          {offeredToMe(t, myId()) ? <span className="srow-offer-mark" aria-hidden="true"><I.handover /></span> : <RowMark mark={rowMark(t, v, needsYou(t))} />}
+          {offeredToMe(t, myId()) ? <span className="srow-offer-mark" aria-hidden="true"><I.handover /></span> : <StatusMark className="row-mark" state={mark} label={markText} title={markText} />}
           <span className="srow-text">
             <span className="srow-title">
-              {t.bot && <span className="srow-face" aria-hidden="true"><BotFace face={face || "🤖"} /></span>}
+              {t.bot && <span className="srow-face" aria-hidden="true">{face ? <BotFace face={face} /> : <I.bot />}</span>}
               {isPriority(t, now) && (
                 <span className="srow-prio" title={priorityLeft(t, now) ? tr("Priority, {time} left · ⇧X to change", { time: priorityLeft(t, now) ?? "" }) : tr("Priority · ⇧X to change")} aria-label={tr("Priority")}>
-                  ⚡
+                  <I.zap />
                 </span>
               )}
               {title}
@@ -8106,7 +8181,7 @@ export function App() {
             </span>
           )}
           {((t.bot && anyTimerRow) || (t.busy && t.turnStartedAt && !t.placeWait)) && <span className="srow-col srow-tm">{t.busy && t.turnStartedAt && !t.placeWait && <RowTimer since={t.turnStartedAt} />}</span>}
-          {t.bot && <span className="srow-col srow-bt" title={t.bot.name || tr("Bot")}><BotFace face={face || "🤖"} size={14} /></span>}
+          {t.bot && <span className="srow-col srow-bt" title={t.bot.name || tr("Bot")}>{face ? <BotFace face={face} size={14} /> : <I.bot />}</span>}
           {t.channel === "inbox" && inboxSourceOf.get(t.id) && (
             <span className="srow-col srow-chan">
               <InboxBadge channel={inboxSourceOf.get(t.id)!.channel} connector={inboxSourceOf.get(t.id)!.connector} account={inboxSourceOf.get(t.id)!.account} small />
@@ -8349,19 +8424,19 @@ export function App() {
           />
         )}
         <div className={`side-actions${phone ? "" : " compact"}`}>
-          <button
-            type="button"
-            className={`side-item ${creating ? "sel" : ""}`}
-            onClick={() => setCreating(true)}
-            data-tip={`${tr("New chat")} · C`}
-            aria-label={tr("New chat")}
-            data-hint="new"
-            aria-keyshortcuts={ariaKeys("C")}
-          >
-            <I.plus />
-            <span>{tr("New chat")}</span>
-            <Kbd hint>C</Kbd>
-          </button>
+          {!phone && (
+            <Button
+              variant="primary"
+              size="sm"
+              className={`side-new${creating ? " sel" : ""}`}
+              icon={<I.plus />}
+              onClick={() => setCreating(true)}
+              tip={`${tr("New chat")} · C`}
+              aria-label={tr("New chat")}
+              data-hint="new"
+              aria-keyshortcuts={ariaKeys("C")}
+            />
+          )}
           {/* A click anywhere on the row (the icon, the key) puts the cursor in the field, as the old <label> did. */}
           <div className={`side-item search ${query ? "on" : ""}`} onMouseDown={(e) => e.target === e.currentTarget || !(e.target as Element).closest("button, input") ? (e.preventDefault(), searchRef.current?.focus()) : undefined}>
             <I.search />
@@ -8400,35 +8475,47 @@ export function App() {
             const row: SideRow = t.id === "workflows" ? "scheduled" : "later";
             if (!phone && !sideShown(row)) return null;
             const Icon = I[t.icon];
+            const needs = t.id === "workflows" ? rows.filter((r) => needsYouShown(r)).length : 0;
             return (
-              <button
+              <SidebarRow
                 key={t.id}
-                type="button"
-                className={`side-item ${(phone ? tab === t.id : route.page === VIEW_PAGE[t.id]) && !creating ? "sel" : ""}`}
+                icon={<Icon />}
+                selected={(phone ? tab === t.id : route.page === VIEW_PAGE[t.id]) && !creating}
                 onClick={() => {
                   setCreating(false);
                   switchTab(t.id);
                 }}
-                data-tip={`${tr(TAB_NAME[t.id])} · G ${t.key} · ⌘${i + 1}`}
+                tip={`${tr(TAB_NAME[t.id])} · G ${t.key} · ⌘${i + 1}`}
+                kbd={`G ${t.key}`}
+                trailing={
+                  rows.length > 0 && (
+                    <>
+                      <Count>{rows.length}</Count>
+                      {needs > 0 && (
+                        <Count tone="strong" tip={tr("Scheduled chats that need you")}>
+                          {needs}
+                        </Count>
+                      )}
+                    </>
+                  )
+                }
               >
-                <Icon />
-                <span>{tr(TAB_NAME[t.id])}</span>
-                {rows.length > 0 && (
-                  <span className="count">{rows.length}</span>
-                )}
-                {t.id === "workflows" && rows.some((r) => needsYouShown(r)) && (
-                  <span className="count strong" title={tr("Scheduled chats that need you")}>
-                    {rows.filter((r) => needsYouShown(r)).length}
-                  </span>
-                )}
-              </button>
+                {tr(TAB_NAME[t.id])}
+              </SidebarRow>
             );
           })}
-          {inboxOn && <button type="button" className={`side-item${inboxPage && !creating ? " sel" : ""}`} onClick={showInbox} data-tip={tr("Inbox: mail and chats · G M")}>
-            <I.tray />
-            <span>{tr("Inbox")}</span>
-            {!!inbox && inboxNeeds(inbox.threads, now) > 0 && <span className="count strong">{inboxNeeds(inbox.threads, now)}</span>}
-          </button>}
+          {inboxOn && (
+            <SidebarRow
+              icon={<I.tray />}
+              selected={inboxPage && !creating}
+              onClick={showInbox}
+              tip={tr("Inbox: mail and chats · G M")}
+              kbd="G M"
+              trailing={!!inbox && inboxNeeds(inbox.threads, now) > 0 && <Count tone="strong">{inboxNeeds(inbox.threads, now)}</Count>}
+            >
+              {tr("Inbox")}
+            </SidebarRow>
+          )}
           {(phone || sideShown("todos")) && <YourTodos
             {...todoProps}
             mode={phone && phoneTab === "todos" ? "list" : "side"}
@@ -8528,7 +8615,7 @@ export function App() {
               unread={isUnread(t, pinWho())}
               pinned={isPinned(t, pinWho())}
               archived={t.bot ? isEndedBot(t) : t.status === "archived"}
-              can={{ rename: canDo(t, "rename"), archive: canDo(t, (t.bot ? isEndedBot(t) : t.status === "archived") ? "unarchive" : "archive"), delete: canDo(t, "delete") }}
+              can={{ rename: canDo(t, "rename"), archive: t.bot && botsMode && !isEndedBot(t) ? canDo(t, "schedule") : canDo(t, (t.bot ? isEndedBot(t) : t.status === "archived") ? "unarchive" : "archive"), delete: canDo(t, "delete") }}
               onUnread={() => {
                 const un = !isUnread(t, pinWho());
                 keepUnreadRef.current = un ? t.id : null;
@@ -8887,22 +8974,22 @@ export function App() {
                 const open = drawers.includes(g.id);
                 return (
                   <div key={g.id} className={`side-drawer${open ? " open" : ""}`}>
-                    {/* design-lint: allow a sidebar folder/drawer head toggle, styled like the sidebar rows (css/sidebar-sections.css) */}
-                    <button
-                      type="button"
-                      className="side-drawer-head"
-                      aria-expanded={open}
+                    <SidebarRow
+                      size="sm"
+                      open={open}
                       onClick={() => toggleDrawer(g.id)}
-                      data-tip={g.keys ? `${tr(g.label)} · ${g.keys}` : tr(g.label)}
+                      tip={g.keys ? `${tr(g.label)} · ${g.keys}` : tr(g.label)}
+                      kbd={g.keys}
+                      trailing={
+                        g.thin ? (
+                          <span className="side-drawer-n">{g.count ?? g.rows.length}</span>
+                        ) : (
+                          g.rows.length > 0 && <span className="side-drawer-n">{g.rows.length}</span>
+                        )
+                      }
                     >
-                      <span className="side-drawer-chev"><I.chevron /></span>
-                      <span className="side-drawer-label">{tr(g.label)}</span>
-                      {g.thin ? (
-                        <span className="side-drawer-n">{g.count ?? g.rows.length}</span>
-                      ) : (
-                        g.rows.length > 0 && <span className="side-drawer-n">{g.rows.length}</span>
-                      )}
-                    </button>
+                      {tr(g.label)}
+                    </SidebarRow>
                     <div className="side-drawer-body" aria-hidden={!open}>
                       <div className="side-drawer-inner">
                         <div className="side-drawer-list">
@@ -8980,7 +9067,7 @@ export function App() {
             }}
           />
         )}
-        {server && <SiteLoginRequests />}
+        {server && <SiteLoginRequests prompts={prompts} />}
         {server && <PendingComputerNotice onOpen={() => setMacOpen(true)} />}
         {(() => {
           // The one count of Passwords, Secrets and Connectors (each thing once); connectors first, they stop agents.

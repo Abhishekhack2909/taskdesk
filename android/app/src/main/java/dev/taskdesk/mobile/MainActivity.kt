@@ -539,6 +539,7 @@ class MainActivity : ComponentActivity() {
                                 ChatScreen(
                                     tasks.firstOrNull { it.id == id }, events, sending, error,
                                     boxId = id,
+                                    openTask = { tid -> store.setTab(Store.Tab.TASKS); store.open(tid) },
                                     tabs = remember(id, tasks) { tasks.find { it.id == id }?.let { ChatHistory.tabs(it, tasks) }.orEmpty() },
                                     own = tasks.find { it.id == id }?.let { TeamRule.isMine(it, Viewer.of(me)) } == true,
                                     fullContext = personal.fullContext,
@@ -556,6 +557,7 @@ class MainActivity : ComponentActivity() {
                                         }
                                     },
                                     chatLoaded = chatLoaded,
+                                    chatSteps = me?.chatSteps,
                                     loadError = chatLoadError,
                                     onRetryLoad = store::reloadChat,
                                     sharedIn = sharedInto?.takeIf { it.first == id }?.second,
@@ -713,6 +715,7 @@ class MainActivity : ComponentActivity() {
                                             autoNext = store::setAutoNext,
                                             workingChip = store::setWorkingChip,
                                             voice = store::setVoice,
+                                            setChatSteps = store::setChatSteps,
                                             refreshUsage = { store.loadUsage(refresh = true) },
                                             unpair = store::unpair,
                                             reportBug = { store.askBugReport(null) },
@@ -867,7 +870,13 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun cardActions(id: String, openBrowser: (String?) -> Unit) = CardActions(
-        pick = store::pick,
+        pick = { card, indices ->
+            store.pick(card, indices) {
+                store.open(null)
+                store.setTab(Store.Tab.SETTINGS)
+                dev.taskdesk.mobile.ui.SettingsNav.page = "home-ip"
+            }
+        },
         openApproval = { card -> openApproval(id, card) },
         explain = { cardId, i, text -> store.explain(cardId, i, text) },
         remindOption = { card, i -> store.remindFrom(id, mapOf("askId" to card.id, "option" to i)) },

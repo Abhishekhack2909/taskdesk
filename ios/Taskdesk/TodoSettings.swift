@@ -586,8 +586,7 @@ struct TodoImportSourceView: View {
                     if picked.contains(id) { picked.remove(id) } else { picked.insert(id) }
                 } label: {
                     HStack {
-                        Image(systemName: picked.contains(id) ? "checkmark.circle.fill" : "circle")
-                            .foregroundStyle(picked.contains(id) ? Palette.live : Color.secondary)
+                        Checkbox(on: picked.contains(id))
                         row(id).foregroundStyle(.primary)
                     }
                 }
@@ -596,8 +595,10 @@ struct TodoImportSourceView: View {
             HStack {
                 Text(title)
                 Spacer()
-                Button(tr("All")) { picked.formUnion(shown) }.font(.caption).buttonStyle(.borderless)
-                Button(tr("None")) { picked.subtract(shown) }.font(.caption).buttonStyle(.borderless)
+                // One switch, as Mail's Select All / Deselect All: two plain words side by side read as one label.
+                let all = shown.allSatisfy { picked.contains($0) }
+                Button(all ? tr("Select none") : tr("Select all")) { if all { picked.subtract(shown) } else { picked.formUnion(shown) } }
+                    .font(.caption.weight(.semibold)).buttonStyle(.borderless).textCase(nil)
             }
         }
     }

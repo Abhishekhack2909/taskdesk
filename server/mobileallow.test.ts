@@ -55,6 +55,7 @@ test('the phone may set its own Working chip and language', () => {
   assert.equal(ok('POST', '/api/settings/lean'), false, 'Lean mode is gone: it is the only mode');
   assert.equal(ok('POST', '/api/settings/working-chip'), true);
   assert.equal(ok('GET', '/api/settings/working-chip'), false);
+  assert.equal(ok('POST', '/api/settings/chat-steps'), true, 'Steps in the chat from the phones');
   assert.equal(ok('POST', '/api/settings/language'), true);
   assert.equal(ok('POST', '/api/settings/name'), true);
   assert.equal(ok('POST', '/api/settings/names-in-app-language'), true);
@@ -446,6 +447,8 @@ test('Settings › Webhooks, Agent browser and Team on the phone', () => {
     ['POST', '/api/browser/routes'],
     ['GET', '/api/browser/sensitive'],
     ['POST', '/api/browser/sensitive'],
+    ['GET', '/api/browser/home-ip'],
+    ['POST', '/api/browser/home-ip'],
     ['GET', '/api/people-admin'],
     ['POST', '/api/people-admin'],
     ['POST', '/api/people-admin/x'],
@@ -458,6 +461,7 @@ test('Settings › Webhooks, Agent browser and Team on the phone', () => {
     ['DELETE', '/api/webhooks'],
     ['PATCH', '/api/webhooks/w1/x'],
     ['DELETE', '/api/browser/routes'],
+    ['DELETE', '/api/browser/home-ip'],
     ['POST', '/api/browser/default/import'],
     ['POST', '/api/browser/routes/x'],
     ['DELETE', '/api/people-admin'],

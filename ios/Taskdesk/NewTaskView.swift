@@ -310,15 +310,16 @@ struct NewTaskView: View {
                 Text(it.failed ?? "").font(.caption).foregroundStyle(.secondary).lineLimit(2)
             }
             Spacer()
-            Button(tr("Delete")) { withAnimation { voiceOutbox.discard(it.id) } }.buttonStyle(.borderless).foregroundStyle(Palette.inkMuted)
-            Button(tr("Send")) {
+            // Two capsules, not two plain words: side by side they read as one line of text (CapsuleButton).
+            CapsuleButton(tr("Delete"), danger: true) { withAnimation { voiceOutbox.discard(it.id) } }
+            CapsuleButton(tr("Send"), primary: true) {
                 guard let n = it.newTask else { return }
                 store.add(pendingTask(id: it.taskId, text: it.typed, voice: true, cwd: n.cwd, place: n.place ?? "", incognito: n.incognito))
                 voiceOutbox.retry(it.id, store: store)
                 dismiss()
                 onCreated(it.taskId)
             }
-            .buttonStyle(.borderless).fontWeight(.semibold).disabled(store.offline)
+            .disabled(store.offline)
         }
     }
 
@@ -890,6 +891,7 @@ struct BehaviorView: View {
     @EnvironmentObject var store: Store
     @AppStorage(Store.autoNextKey) private var autoNext = false
     @State private var chipError: String?
+    @State private var stepsError: String?
     @State private var namesError: String?
     /// The person's own switches on the server (urgency, Bots, only my tasks, default folder, follow-ups, runs).
     @State private var personal: PersonalSettings?
@@ -914,6 +916,16 @@ struct BehaviorView: View {
                 }
             } header: { Text(tr(B.taskList)) } footer: {
                 Text(chipError ?? tr("Working separately: a list of their own next to Needs you. Bots: off hides them for you, your Bots keep waking up. Only my chats: no Mine / Everyone switch. On all your devices."))
+            }
+            // "Steps in the chat" (web/turnfold.ts): an older server does not send it, then the section stays hidden.
+            if let mode = store.me?.chatSteps {
+                Section {
+                    Picker(tr(B.chatSteps), selection: Binding(get: { ChatSteps(rawValue: mode) ?? .fold }, set: { m in Task { await setChatSteps(m) } })) {
+                        ForEach(ChatSteps.allCases, id: \.self) { Text(tr($0.label)).tag($0) }
+                    }
+                } header: { Text(tr(B.inChat)) } footer: {
+                    Text(stepsError ?? tr("How much of the agent's work the chat shows: a finished turn as one line, every step, or only messages and cards"))
+                }
             }
             Section {
                 if personal != nil {
@@ -979,6 +991,22 @@ struct BehaviorView: View {
         } catch {
             personal = before
             personalError = error.localizedDescription
+        }
+    }
+
+    /// "Steps in the chat", the person's own setting on the server. Instant like the language: a failed call moves it back.
+    private func setChatSteps(_ next: ChatSteps) async {
+        guard let api = store.api, let before = store.me?.chatSteps, next.rawValue != before else { return }
+        let beforeSet = store.me?.chatStepsSet
+        stepsError = nil
+        store.me?.chatSteps = next.rawValue
+        store.me?.chatStepsSet = next.rawValue
+        do {
+            store.me?.chatSteps = try await api.setChatSteps(next.rawValue)
+        } catch {
+            store.me?.chatSteps = before
+            store.me?.chatStepsSet = beforeSet
+            stepsError = error.localizedDescription
         }
     }
 

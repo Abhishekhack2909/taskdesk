@@ -767,7 +767,7 @@ export function ServerWizard({ flow, ctx, go, jump, back, leave, warn, setWarn, 
           <ul className="tour-checks tw-watch">
             {(rented || made || createFailed) && (
               <li className={`tour-check tw-${createFailed ? 'failed' : made || create?.step === 'done' ? 'done' : 'running'}`}>
-                <span className="tour-check-mark">{createFailed ? '!' : made || create?.step === 'done' ? <I.check /> : <StatusMark state="working" size={16} />}</span>
+                <span className="tour-check-mark">{createFailed ? <StatusMark state="error" size={20} /> : made || create?.step === 'done' ? <StatusMark state="ok" size={20} /> : <StatusMark state="working" size={20} />}</span>
                 <span className="tour-check-text">
                   <b>{made || create?.step === 'done' ? tr('Server rented at {company}', { company: made?.providerName || create?.providerName || companyName }) : tr('Renting the server at {company}', { company: create?.providerName || companyName })}</b>
                   {!made && create?.busy && <span>{serverText(create.busy)}</span>}
@@ -777,7 +777,7 @@ export function ServerWizard({ flow, ctx, go, jump, back, leave, warn, setWarn, 
             )}
             {steps.map((s) => (
               <li key={s.id} className={`tour-check tw-${s.status}`}>
-                <span className="tour-check-mark">{s.status === 'done' ? <I.check /> : s.status === 'running' ? <StatusMark state="working" size={16} /> : s.status === 'failed' ? '!' : ''}</span>
+                <span className="tour-check-mark">{s.status === 'running' ? <StatusMark state="working" size={20} /> : <StatusMark state={s.status === 'done' ? 'ok' : s.status === 'failed' ? 'error' : 'todo'} size={20} />}</span>
                 <span className="tour-check-text">
                   <b>{serverText(s.label)}</b>
                   {s.id === 'start' && v?.server.ip ? <span>{[v.server.ip, v.server.provider !== 'other' ? v.server.providerName : ''].filter(Boolean).join(' · ')}</span> : s.text && s.status !== 'pending' && <span>{serverText(s.text)}</span>}
@@ -787,7 +787,7 @@ export function ServerWizard({ flow, ctx, go, jump, back, leave, warn, setWarn, 
             {!steps.length && !rented && !made && !createFailed && (
               <li className="tour-check tw-running">
                 <span className="tour-check-mark">
-                  <StatusMark state="working" size={16} />
+                  <StatusMark state="working" size={20} />
                 </span>
                 <span className="tour-check-text">
                   <b>{tr('Waiting for your server')}</b>

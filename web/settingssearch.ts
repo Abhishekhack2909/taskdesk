@@ -88,6 +88,8 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
   { section: "behavior", label: "Show working chats separately", group: "Chat list", words: "show working separately working chats separate list working as its own tab active needs you working tabs split list own tab chip" }, // i18n-ignore
   { section: "behavior", label: "Show Bots", group: "Chat list", words: "bots agents hide" }, // i18n-ignore
   { section: "behavior", label: "Only my chats", group: "Chat list", words: "mine everyone filter team", only: ["mp"] }, // i18n-ignore
+  { section: "behavior", label: "In the chat", words: "steps fold turns worked for hide show all" }, // i18n-ignore
+  { section: "behavior", label: "Steps in the chat", group: "In the chat", words: "steps tool calls fold folded turns worked for hide show all grey lines orchestrator notes chat details" }, // i18n-ignore
   { section: "behavior", label: "Needs you", words: "needs you urgency next decision scheduled runs quiet" }, // i18n-ignore
   { section: "behavior", label: "Sort by urgency", group: "Needs you", words: "smart order priority sort needs you order important top rank agent" }, // i18n-ignore
   { section: "behavior", label: "Open the next chat after a decision", group: "Needs you", words: "auto next inbox flow archive reminder decision" }, // i18n-ignore
@@ -362,9 +364,9 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
   // Browser
   { section: "browser", label: "Agent browser", words: "taskdesk chrome profile send login share", only: ["mac"] }, // i18n-ignore
   { section: "browser", label: "Live view", words: "server browser chrome watch sign in paste key", only: ["server"] }, // i18n-ignore
+  { section: "browser", label: "Home IP", words: "residential proxy isp iproyal careful ban locked account blocked meta linkedin", only: ["server"] }, // i18n-ignore
   { section: "browser", label: "Network exit per site", words: "proxy exit vpn country careful residential ip cloudflare bot check route", only: ["server"] }, // i18n-ignore
   { section: "browser", label: "Sign out after each chat", words: "sensitive sites wipe cookies sign out production dashboard", only: ["server"] }, // i18n-ignore
-  { section: "browser", label: "Home IP", words: "residential proxy isp iproyal careful ban locked account blocked meta linkedin", only: ["server"] }, // i18n-ignore
   { section: "home-ip", label: "Home IP", words: "residential proxy isp iproyal careful remove", only: ["server"] }, // i18n-ignore
   { section: "home-ip", label: "Set up", group: "Home IP", words: "residential proxy isp iproyal buy login", only: ["server"] }, // i18n-ignore
   { section: "home-ip", label: "Recommended provider", words: "iproyal residential isp proxy buy", only: ["server"] }, // i18n-ignore

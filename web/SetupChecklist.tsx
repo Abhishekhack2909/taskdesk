@@ -63,17 +63,9 @@ export function useSetupChecklist(pollMs: number): [Checklist | null, (c: Checkl
 
 function Mark({ i }: { i: SetupItemView }) {
   const tr = useT();
-  if (i.state === "done")
-    return (
-      // One look for every done item, whoever ticked it: the line under the item says who did it.
-      <span className="sc-mark ok">
-        <I.check />
-      </span>
-    );
-  if (i.state === "running") return <StatusMark state="working" size={16} label={tr("Running in background")} />;
-  if (i.state === "skipped") return <span className="sc-mark skip">–</span>;
-  if (i.state === "declined") return <span className="sc-mark no">×</span>;
-  return <span className="mark ring" />;
+  // One look for every done item, whoever ticked it: the line under the item says who did it.
+  if (i.state === "running") return <StatusMark state="working" label={tr("Running in background")} />;
+  return <StatusMark state={i.state === "done" ? "done" : i.state === "skipped" ? "skipped" : i.state === "declined" ? "canceled" : "todo"} />;
 }
 
 /**

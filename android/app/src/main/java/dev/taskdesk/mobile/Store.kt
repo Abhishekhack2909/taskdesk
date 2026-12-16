@@ -574,11 +574,33 @@ class Store(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    // Mine needs the viewer before it can show any rows. Ask alongside the list, even when a
+    // notification also opens a long chat. Overlapping refreshes share one attempt.
+    private var viewerLoad: Job? = null
+    private fun loadViewer(p: Pairing, api: Api) {
+        if (me.value != null || viewerLoad?.isActive == true) return
+        viewerLoad = viewModelScope.launch {
+            val m = runCatching { api.me() }.getOrNull() ?: return@launch
+            if (!isActive || pairing.value != p || me.value != null) return@launch
+            me.value = m
+            cache.saveMe(m)
+            savedMe.value = m
+            readTeam(api)
+            if (!isActive || pairing.value != p) return@launch
+            val page = runCatching { api.todos() }.getOrNull() ?: return@launch
+            if (isActive && pairing.value == p) {
+                todos.value = page
+                todosLoaded.value = true
+            }
+        }
+    }
+
     private suspend fun refreshNow() {
         val p = pairing.value ?: return
         val gen = chatLoadGen
         val api = Api(p)
         try {
+            loadViewer(p, api)
             val (got, etag) = api.tasks(listEtag)
             // Another server became current meanwhile: this answer is not for it.
             if (pairing.value != p) return
@@ -614,7 +636,8 @@ class Store(app: Application) : AndroidViewModel(app) {
                     includeTask(task)
                 }
                 // A task this phone just started may not be on the server yet: its 404 waits for the next poll (#1106).
-                val ev = try { api.events(id) } catch (e: ApiException) { if (NewTaskRules.notYet(e.code, id, startedAt, System.currentTimeMillis())) null else throw e }
+                val wantFolded = (TurnFold.Mode.of(me.value?.chatSteps) ?: TurnFold.Mode.FOLD) == TurnFold.Mode.FOLD
+                val ev = try { api.events(id, folded = wantFolded) } catch (e: ApiException) { if (NewTaskRules.notYet(e.code, id, startedAt, System.currentTimeMillis())) null else throw e }
                 if (ev != null && pairing.value == p) {
                     VoiceOutbox.settle(id, ev)
                     if (gen == chatLoadGen && openTask.value == id) {
@@ -631,7 +654,6 @@ class Store(app: Application) : AndroidViewModel(app) {
             readError = null
             if (offline.value) error.value = null
             offline.value = false
-            if (me.value == null) runCatching { val m = api.me(); if (pairing.value != p) return; me.value = m; cache.saveMe(m); savedMe.value = m; readTeam(api); todos.value = api.todos(); todosLoaded.value = true }
             if (!browserChecked) runCatching { hasBrowser.value = api.hasBrowser() || me.value?.multiplayer == true; browserChecked = true }
             // The Issues tab: checked once, then read with every poll while it is open.
             if (!issuesChecked || tab.value == Tab.ISSUES) readIssues(api)
@@ -816,6 +838,15 @@ class Store(app: Application) : AndroidViewModel(app) {
     }
 
     fun setWorkingChip(on: Boolean) = setting { me.value = me.value?.copy(workingChip = it.setWorkingChip(on)) }
+    /** "Steps in the chat": instant (the chat folds at once); a failed call moves it back. */
+    fun setChatSteps(mode: String) {
+        val before = me.value ?: return
+        me.value = before.copy(chatSteps = mode, chatStepsSet = mode)
+        val p = pairing.value ?: return
+        viewModelScope.launch {
+            try { me.value = me.value?.copy(chatSteps = Api(p).setChatSteps(mode)) } catch (e: Exception) { me.value = me.value?.copy(chatSteps = before.chatSteps, chatStepsSet = before.chatStepsSet); error.value = e.message }
+        }
+    }
     fun setVoice(on: Boolean) = setting { me.value = me.value?.copy(voice = it.setVoice(on)) }
     /** The UI language (I18n.kt): at once here, then saved on the server for every device. */
     fun setLanguage(ctx: android.content.Context, code: String) { I18n.set(ctx, code); setting { it.setLanguage(code); me.value = me.value?.copy(language = code) } }
@@ -1132,14 +1163,18 @@ class Store(app: Application) : AndroidViewModel(app) {
     }
 
     /** One option (or several of a `multi` card): their replies as one answer to the card. */
-    fun pick(card: ChatEvent, indices: List<Int>) {
+    fun pick(card: ChatEvent, indices: List<Int>, onHomeIp: (() -> Unit)? = null) {
         val id = openTask.value ?: return
         val opts = card.options.orEmpty()
         val replies = indices.filter { it in opts.indices && !opts[it].isRemind }.map { opts[it].replyText }
         if (replies.isEmpty()) return
         if (card.proposal?.kind == "bug") { pickBug(id, card, replies.first()); return }
+        val openHomeIp = replies.firstOrNull() in setOf("risky-setup", "hard-setup", "block-setup")
         viewModelScope.launch {
-            if (call { it.reply(id, Cards.combine(replies), askId = card.id) }) decided(id, Cards.proposalResult(card.proposal, replies.first()))
+            if (call { it.reply(id, Cards.combine(replies), askId = card.id) }) {
+                decided(id, Cards.proposalResult(card.proposal, replies.first()))
+                if (openHomeIp) onHomeIp?.invoke()
+            }
         }
     }
 
@@ -1489,6 +1524,7 @@ class Store(app: Application) : AndroidViewModel(app) {
     /** Another Taskdesk (paired, the demo, or none): nothing of the last one stays, like the iPhone's pair/unpair
      *  (`me = nil`). The demo's person, error line and chat must not follow the phone to a real server (#1106). */
     private fun resetList() {
+        viewerLoad?.cancel(); viewerLoad = null
         error.value = null; readError = null
         me.value = null; people.value = emptyMap(); brokenLogins.value = 0; personal.value = PersonalPrefs()
         events.value = emptyList(); todos.value = TodosPage(); bots.value = emptyList()

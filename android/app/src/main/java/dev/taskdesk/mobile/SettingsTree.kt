@@ -82,6 +82,8 @@ object SettingsTree {
         const val WORKING_SEPARATELY = "Show working chats separately"
         const val SHOW_BOTS = "Show Bots"
         const val ONLY_MINE = "Only my chats"
+        const val IN_CHAT = "In the chat"
+        const val CHAT_STEPS = "Steps in the chat"
         const val NEEDS_YOU = "Needs you"
         const val SORT_URGENCY = "Sort by urgency"
         const val NEXT_TASK = "Open the next chat after a decision"
@@ -92,6 +94,7 @@ object SettingsTree {
         const val NAMES_IN_APP_LANGUAGE = "Chat names in the app's language"
         val groups = listOf(
             Group(TASK_LIST, listOf(WORKING_SEPARATELY, SHOW_BOTS, ONLY_MINE)),
+            Group(IN_CHAT, listOf(CHAT_STEPS)),
             Group(NEEDS_YOU, listOf(SORT_URGENCY, NEXT_TASK, QUIET_FYI)),
             Group(NEW_TASKS, listOf(DEFAULT_FOLDER, SAME_TASK, NAMES_IN_APP_LANGUAGE)),
         )
@@ -416,6 +419,7 @@ object SettingsTree {
     /** Settings › Agent browser (AgentBrowserPage): a server's browser, and your own Chrome on your computer. */
     object Browser {
         const val LIVE_VIEW = "Live view"
+        const val HOME_IP = "Home IP"
         const val EXITS = "Network exit per site"
         const val SIGN_OUT = "Sign out after each chat"
         // On the child pages Network exit per site and Sign out after each task (not in the spec).
@@ -425,7 +429,7 @@ object SettingsTree {
         // On the child page Network exit per site (not in the spec, like the web's `browser-sites`).
         const val ALL_OTHER = "All other sites"
         val groups = listOf(
-            Group("", listOf(LIVE_VIEW, EXITS, SIGN_OUT)),
+            Group("", listOf(LIVE_VIEW, HOME_IP, EXITS, SIGN_OUT)),
             Group(YOUR_CHROME, listOf(YOUR_CHROME, RETRY_ON_COMPUTER)),
         )
     }
