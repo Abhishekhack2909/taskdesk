@@ -102,6 +102,7 @@ struct TaskChat: View {
     /// Heights, the card's place, the paging (ChatLayout): read only by actions, never drawn, so not state that
     /// builds the chat again on each keyboard or scroll frame.
     @State private var layout = ChatLayout()
+    @State private var showHomeIp = false
     /// The chat is scrolled to its very bottom (ChatScroll): it follows new rows. Flips only, so scrolling never builds
     /// the chat again; `seenAtLeave` is how many rows there were when the person left the bottom (the pill counts on).
     @State private var atEnd = true
@@ -700,6 +701,13 @@ struct TaskChat: View {
             }
         } message: { Text(tr("Start a new conversation in this chat (its messages stay)")) }
         .sheet(isPresented: $showAccounts) { AccountSwitchView(login: task?.limitLogin == true, taskId: taskId) }
+        .sheet(isPresented: $showHomeIp) {
+            NavigationStack {
+                HomeIpView().toolbar {
+                    ToolbarItem(placement: .cancellationAction) { Button(tr("Done")) { showHomeIp = false } }
+                }
+            }.environmentObject(store)
+        }
         .sheet(isPresented: $showBot) { BotSheet(taskId: taskId).environmentObject(store) }
         .sheet(isPresented: $showSetup, onDismiss: { Task { setupOpen = await SetupChecklist.openCount(store.api, taskId: taskId) } }) {
             if let api = store.api { SetupChecklistSheet(api: api) }
@@ -1227,7 +1235,7 @@ struct TaskChat: View {
         guard let api = store.api else { return }
         if store.offline {
             Haptics.error()
-            store.show(tr("Not closed: {error}", ["error": APIError.viewOnly.localizedDescription]), icon: "exclamationmark.triangle")
+            store.show(tr("Not closed: {error}", ["error": APIError.viewOnly.localizedDescription]), icon: "exclamationmark.circle")
             return
         }
         let title = st.title ?? tr("Decisions")
@@ -1242,7 +1250,7 @@ struct TaskChat: View {
             } catch {
                 model.closedStacks.removeValue(forKey: st.id)
                 Haptics.error()
-                store.show(tr("Not closed: {error}", ["error": error.localizedDescription]), icon: "exclamationmark.triangle")
+                store.show(tr("Not closed: {error}", ["error": error.localizedDescription]), icon: "exclamationmark.circle")
             }
         }
     }
@@ -1285,6 +1293,9 @@ struct TaskChat: View {
         Task {
             do {
                 try await st.mutate(id, nil) { try await api.reply(id, text: o.reply ?? o.label, mode: "continue", askId: p.id) }
+                if ["risky-setup", "hard-setup", "block-setup"].contains(o.reply ?? "") {
+                    showHomeIp = true
+                }
                 await load()
                 await st.refresh()
             } catch {
@@ -2415,8 +2426,7 @@ struct DoneCard: View {
                     ForEach(Array(todos.enumerated()), id: \.offset) { _, t in
                         let done = t.done == true
                         HStack(alignment: .top, spacing: 10) {
-                            Image(systemName: done ? "checkmark.square.fill" : "square")
-                                .foregroundStyle(done ? Palette.ink : Palette.inkMuted)
+                            Checkbox(on: done, style: .callout)
                             Text(t.text).font(.callout).multilineTextAlignment(.leading)
                                 .strikethrough(done).foregroundStyle(done ? Palette.inkMuted : Palette.ink)
                             Spacer(minLength: 0)

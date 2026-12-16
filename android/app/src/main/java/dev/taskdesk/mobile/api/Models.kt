@@ -162,7 +162,10 @@ data class TaskItem(
     val to: String? = null,
     /** kind "takeover": the owner who offers it (a person id); kind "budget": the budget before (a number). */
     val from: kotlinx.serialization.json.JsonElement? = null,
+    val title: String? = null,
+    val brief: String? = null,
 ) {
+    val splitText: String? get() = if (kind == "split" && title != null && brief != null) "$title\n\n$brief" else null
     val reportId: String? get() = (report as? kotlinx.serialization.json.JsonPrimitive)?.takeIf { it.isString }?.content
     /** `from` as a person id (kind "takeover"); null when it is not text. */
     val fromPerson: String? get() = (from as? kotlinx.serialization.json.JsonPrimitive)?.takeIf { it.isString }?.content
@@ -199,6 +202,7 @@ data class ChatEvent(
     val fields: List<CardFieldItem>? = null,
     val links: List<Link>? = null,
     val commands: List<Command>? = null,
+    val offer: Boolean? = null,
     val browser: String? = null,
     val approval: Approval? = null,
     val proposal: Proposal? = null,
@@ -435,8 +439,8 @@ data class ChatEvent(
     val micShown: Boolean get() = voice != false && caps?.dictation != false
 }
 
-/** Settings › Profile › Profile picture (GET/POST /api/profile-picture): `mode` upload | sso | initials; `sso`: the sign-in account has a picture. */
-@Serializable data class ProfilePicture(val mode: String = "initials", val sso: Boolean = false)
+/** Settings › Profile › Profile picture (GET/POST /api/profile-picture): `mode` upload | sso | initials; `sso`: the sign-in account has a picture; `from`: whose (GitHub, Google; null from a server before it). */
+@Serializable data class ProfilePicture(val mode: String = "initials", val sso: Boolean = false, val from: String? = null)
 
 /** Settings › Voice (GET /api/speech, server/routes/speech.ts): the person's own languages, dictionary and snippets. */
 @Serializable data class SpeechWord(val term: String = "", val aliases: List<String> = emptyList(), val learned: Boolean? = null)
@@ -964,3 +968,6 @@ data class ChatEvent(
 @Serializable data class DevServer(val name: String = "", val configured: Boolean = false, val running: Boolean = false, val port: Int? = null, val url: String? = null)
 /** POST …/devservers/<name>/start|restart: whether it runs now, its address, else why not. */
 @Serializable data class DevServerResult(val ok: Boolean = false, val url: String? = null, val error: String? = null)
+
+val ChatEvent.canDismissOffer: Boolean
+    get() = offer == true && options.orEmpty().size >= 2 && commands.isNullOrEmpty()

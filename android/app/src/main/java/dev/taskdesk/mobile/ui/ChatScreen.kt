@@ -116,7 +116,8 @@ fun shownEvents(events: List<ChatEvent>): List<ChatEvent> =
             "assistant" -> !e.text.isNullOrBlank()
             "orchestrator" -> true
             // The step list's own tool calls and tool loading (`quiet`): the steps line above the reply box shows the list.
-            "tool" -> e.quiet != true
+            // A thought that still runs is the working line ("Thinking"), not a second row labelled "Thought".
+            "tool" -> e.quiet != true && !ToolGroups.isLiveThought(e)
             else -> true
         }
     }
@@ -782,6 +783,7 @@ fun ChatScreen(
                                         loadingFolds = loadingFolds + fid
                                         scope.launch {
                                             val fetched = runCatching { previewApi.foldEvents(task.id, fid) }.getOrDefault(emptyList())
+                                                .filter { !ToolGroups.isLiveThought(it) }
                                             loadedFolds = loadedFolds + (fid to fetched)
                                             loadingFolds = loadingFolds - fid
                                         }
@@ -1015,7 +1017,11 @@ private fun EventRow(
                         if (refs.isEmpty()) Text(body, color = p.ink) else RefText(body, refs, attached.filter(Media::isMedia), p.ink)
                     }
                     if (picked.isNotEmpty()) PickedList(picked)
-                    attached.filterNot(Media::isMedia).forEach { Text("📎 " + it.substringAfterLast('/'), style = MaterialTheme.typography.labelMedium, color = p.inkMuted) }
+                    attached.filterNot(Media::isMedia).forEach { path ->
+                        IconLabel(icon = { Icon(Glyphs.Attach, null, Modifier.size(IconSize.inline), tint = p.inkMuted) }, style = MaterialTheme.typography.labelMedium) {
+                            Text(path.substringAfterLast('/'), style = MaterialTheme.typography.labelMedium, color = p.inkMuted)
+                        }
+                    }
                 }
                 }
                 MediaList(attached.filter(Media::isMedia))

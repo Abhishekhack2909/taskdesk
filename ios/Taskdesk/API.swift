@@ -433,8 +433,9 @@ struct SpeechSnippet: Decodable, Equatable, Identifiable {
     var id: String { cue }
     var json: [String: Any] { ["cue": cue, "text": text] }
 }
-/// GET /api/profile-picture: `mode` is upload, sso or initials; `sso`: the sign-in account has a picture to use.
-struct ProfilePictureState: Decodable, Equatable { var mode: String; var sso: Bool }
+/// GET /api/profile-picture: `mode` is upload, sso or initials; `sso`: the sign-in account has a picture to use; `from`:
+/// whose it is (GitHub, Google; nil from a server before it).
+struct ProfilePictureState: Decodable, Equatable { var mode: String; var sso: Bool; var from: String? }
 /// The person's Mac as the server sees it (only what the app shows).
 struct MacPage: Decodable {
     struct Node: Decodable { var name: String; var label: String? }
@@ -514,6 +515,8 @@ struct ChatEvent: Codable, Identifiable, Equatable {
     var options: [Option]?
     var links: [LinkItem]?
     var commands: [CommandItem]?
+    var offer: Bool?
+    var canDismissOffer: Bool { offer == true && (options?.count ?? 0) >= 2 && (commands ?? []).isEmpty }
     /// A small form in the card (ask_user `fields`): values only the person has.
     var fields: [CardFieldItem]?
     /// Server mode: the sign-in page the agent wants signed in to, in the server browser (ask_user `browser`).
@@ -599,10 +602,8 @@ struct ChatEvent: Codable, Identifiable, Equatable {
     /// A compaction's sizes (web/stepnote.ts): "{before} → {after} tokens" with its vars, set by the server.
     var sizeKey: String?
     var sizeVars: [String: String]?
-    /// A command the person ran from a card: its output, and `where` "mac" when it ran on the computer (with who
-    /// approved it).
+    /// A command the person ran from a card: its output and who approved it (`where` is declared above).
     var output: String?
-    var `where`: String?
     var approvedBy: String?
     var kv: [ArgRow]?
     var cmd: String?
@@ -647,13 +648,21 @@ struct ChatEvent: Codable, Identifiable, Equatable {
         var report: String?
         var to: String?
         var from: String?
-        enum CodingKeys: String, CodingKey { case kind, report, to, from }
+        var title: String?
+        var brief: String?
+        var splitText: String? {
+            guard kind == "split", let title, let brief else { return nil }
+            return title + "\n\n" + brief
+        }
+        enum CodingKeys: String, CodingKey { case kind, report, to, from, title, brief }
         init(kind: String, report: String? = nil, to: String? = nil, from: String? = nil) {
             self.kind = kind; self.report = report; self.to = to; self.from = from
         }
         init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
             kind = try c.decode(String.self, forKey: .kind)
+            title = try? c.decodeIfPresent(String.self, forKey: .title)
+            brief = try? c.decodeIfPresent(String.self, forKey: .brief)
             report = try? c.decodeIfPresent(String.self, forKey: .report)
             to = try? c.decodeIfPresent(String.self, forKey: .to)
             from = try? c.decodeIfPresent(String.self, forKey: .from)

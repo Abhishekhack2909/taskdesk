@@ -11,6 +11,7 @@ import { cancelableVoice, retryableVoice, type Recording } from "./voice.ts";
 import { Fragment, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { newMarkIndex, readSeen, saveSeen, seenNow } from "./newmark.ts";
 import { workingText } from "./working.ts";
+import { automationSummary } from "../shared/items/originsummary.ts";
 import { canResume, TaskActions } from "./optimistic.ts";
 import {
   api,
@@ -808,7 +809,7 @@ export function AskCard({
                       className={`cmd-state ${ok ? "ok" : "failed"}`}
                       data-tip={tr("Last run: exit code {code}", { code: run.exitCode ?? "null" })}
                     >
-                      {ok ? <I.check /> : "✗"} {tr("exit {code}", { code: run.exitCode ?? "" })}
+                      {ok ? <I.check /> : <I.close />} {tr("exit {code}", { code: run.exitCode ?? "" })}
                     </span>
                   )}
                 </div>
@@ -975,7 +976,7 @@ const ACT_ICON: Record<ActIcon, () => ReactNode> = {
   copy: I.copy,
   import: I.download,
   clock: I.clock,
-  priority: () => <span aria-hidden="true" style={{ color: "var(--prio)" }}>⚡</span>,
+  priority: () => <span className="prio-zap" aria-hidden="true"><I.zap /></span>,
 };
 
 /** "14:05" today, else "21 Nov, 14:05". */
@@ -1130,7 +1131,7 @@ function agentSenderTitle(text: string, fallback: string): string {
 function AutomationRow({ ev, jobName, onOpenSchedule }: { ev: Ev<"user">; jobName?: string; onOpenSchedule?: () => void }) {
   const tr = useT();
   const [open, setOpen] = useState(false);
-  const firstLine = ev.text.split("\n").find((l) => l.trim())?.trim() || ev.text;
+  const firstLine = automationSummary(ev.text) || ev.text;
   return (
     <Collapsible open={open} onOpenChange={setOpen} className="origin-auto" data-ev={ev.id}>
       <div className="origin-auto-head">
@@ -2637,6 +2638,8 @@ export function Chat(props: {
         {!task.busy && task.status === "working" && (
           <div className="working">
             <span className="td-shimmer-text">{task.placeWait ? tr("Waiting for room…") : turnStarting ? tr("Starting…") : tr("Waiting for the orchestrator…")}</span>
+            {/* Start now right at the waiting line, as on the phones (their working line); the header chip may be out of view. */}
+            {task.placeWait && <StartNowButton taskId={task.id} inline />}
           </div>
         )}
     </>
@@ -3559,7 +3562,7 @@ function StreamBubble({ taskId, scrollRef, stick }: { taskId: string; scrollRef:
 }
 
 /** "Start now" on a task that waits for room: it shimmers until the server took it, and a refusal shows as a toast. */
-function StartNowButton({ taskId }: { taskId: string }) {
+function StartNowButton({ taskId, inline }: { taskId: string; inline?: boolean }) {
   const tr = useT();
   const [busy, setBusy] = useState(false);
   return (
@@ -3577,7 +3580,7 @@ function StartNowButton({ taskId }: { taskId: string }) {
       }}
       tip={tr("Start now on this server · S")}
     >
-      {tr("Start now")}
+      {inline ? tr("Start now anyway") : tr("Start now")}
     </Button>
   );
 }
