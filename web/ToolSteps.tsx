@@ -6,7 +6,7 @@ import { useState, type ReactNode } from "react";
 import type { Tool } from "./chatitems.ts";
 import { I } from "./icons.tsx";
 import { getLang, useT } from "./i18n.ts";
-import { IconButton } from "./ui.tsx";
+import { Dot, IconButton } from "./ui.tsx";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "./components/ui/collapsible.tsx";
 import { argLineText, groupText, stepLabel, type GroupStep } from "./toolgroup.ts";
 import { toolArgs, toolItem, type ToolIcon } from "./toolitem.ts";
@@ -61,12 +61,13 @@ export function ToolRow({ t, live = false }: { t: Tool; live?: boolean }) {
     text = stepLabel(w, tr);
   }
   return (
-    <Collapsible open={open} onOpenChange={setOpen} className={`trow tstep ${failed ? "err" : ""}`}>
+    <Collapsible open={open} onOpenChange={setOpen} className={`trow tstep${failed ? " err" : ""}${running ? " live" : ""}`}>
       <CollapsibleTrigger className="trow-line" title={text}>
         <span className="tstep-ico" aria-hidden>{icon}</span>
-        <span className={`trow-sum${running ? " td-shimmer-text" : ""}`}>{text}</span>
+        <span className="trow-sum">{text}</span>
+        {running && <Dot tone="ok" size="sm" label={tr("Running")} tip={tr("Running")} />}
         {t.kind === "tool" && <Diffstat added={t.added ?? 0} removed={t.removed ?? 0} />}
-        {failed && <span className="fail-dot" title={tr("A step failed")} />}
+        {failed && <Dot tone="bad" size="sm" label={tr("A step failed")} tip={tr("A step failed")} />}
       </CollapsibleTrigger>
       <CollapsibleContent className="trow-detail">{open && <StepDetail t={t} />}</CollapsibleContent>
     </Collapsible>
@@ -80,7 +81,11 @@ function StepDetail({ t }: { t: Tool }) {
     return (
       <>
         <pre className="tstep-cmd">{t.command}</pre>
-        <pre className="out">{t.secret ? tr("(output hidden: secret)") : t.output || tr("(no output)")}</pre>
+        {t.exitCode === null && !t.output ? (
+          <div className="tstep-running td-shimmer-text">{tr("Running…")}</div>
+        ) : (
+          <pre className="out">{t.secret ? tr("(output hidden: secret)") : t.output || tr("(no output)")}</pre>
+        )}
       </>
     );
   }
@@ -110,8 +115,8 @@ function StepDetail({ t }: { t: Tool }) {
   );
 }
 
-/** A run of steps: one line from what they did; while live, the newest step's label shimmers instead. One step: that
- *  step itself. */
+/** A run of steps: one line from what they did; while live, the newest step's label shows with a calm live dot. One
+ *  step: that step itself. */
 export function ToolGroup({ tools, live }: { tools: Tool[]; live: boolean }) {
   const tr = useT();
   const [open, setOpen] = useState(false);
@@ -127,11 +132,12 @@ export function ToolGroup({ tools, live }: { tools: Tool[]; live: boolean }) {
       : last.label || last.command
     : groupText(tools.map(groupStep), tr, getLang());
   return (
-    <Collapsible open={open} onOpenChange={setOpen} className={`tgroup ${open ? "open" : ""}`}>
+    <Collapsible open={open} onOpenChange={setOpen} className={`tgroup${open ? " open" : ""}${working ? " live" : ""}`}>
       <CollapsibleTrigger className="tgroup-line">
-        <span className={working ? "td-shimmer-text" : undefined}>{text}</span>
+        <span>{text}</span>
+        {working && <Dot tone="ok" size="sm" label={tr("Running")} tip={tr("Running")} />}
         <Diffstat added={added} removed={removed} />
-        {failed && <span className="fail-dot" title={tr("A step failed")} />}
+        {failed && <Dot tone="bad" size="sm" label={tr("A step failed")} tip={tr("A step failed")} />}
         <span className="chev">
           <I.chevron />
         </span>

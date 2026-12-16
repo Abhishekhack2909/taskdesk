@@ -677,7 +677,7 @@ export function Logins({
                 <Button size="sm" variant="primary" onClick={() => window.open(codeSignIn.url, '_blank', 'noopener')} tip={codeSignIn.url}>
                   {tr('Open Microsoft')}
                 </Button>
-                <span className="muted small td-shimmer-text">{tr('Waiting for Microsoft…')}</span>
+                <span className="muted small">{tr('Finish signing in at Microsoft. Taskdesk continues automatically.')}</span>
               </>
             ) : (
               <span className="muted small td-shimmer-text">{tr('Getting a code from Microsoft…')}</span>

@@ -625,7 +625,7 @@ private fun CodeSignInPanel(name: String, s: dev.taskdesk.mobile.api.CodeSignIn?
                     TextButton(onClick = { clip.setText(AnnotatedString(code)); copied = true }) { Text(if (copied) tr("Copied") else tr("Copy")) }
                 }
                 TextButton(onClick = { dev.taskdesk.mobile.setup.openUrl(ctx, url) }) { Text(tr("Open Microsoft"), fontWeight = FontWeight.SemiBold) }
-                ShimmerText(tr("Waiting for Microsoft…"), style = MaterialTheme.typography.bodySmall)
+                Text(tr("Finish signing in at Microsoft. Taskdesk continues automatically."), style = MaterialTheme.typography.bodySmall, color = p.inkMuted)
             }
         }
     }
@@ -650,7 +650,7 @@ internal fun GithubCodePanel(s: dev.taskdesk.mobile.api.GithubDevice?) {
                     TextButton(onClick = { clip.setText(AnnotatedString(code)); copied = true }) { Text(if (copied) tr("Copied") else tr("Copy")) }
                 }
                 TextButton(onClick = { dev.taskdesk.mobile.setup.openUrl(ctx, s.url.ifEmpty { "https://github.com/login/device" }) }) { Text(tr("Open github.com/login/device"), fontWeight = FontWeight.SemiBold) }
-                ShimmerText(tr("Waiting for GitHub…"), style = MaterialTheme.typography.bodySmall)
+                Text(tr("Finish signing in on GitHub. Taskdesk continues automatically."), style = MaterialTheme.typography.bodySmall, color = p.inkMuted)
             }
         }
     }

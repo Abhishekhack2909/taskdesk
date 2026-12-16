@@ -89,6 +89,7 @@
   "Taskdesk sends bug reports through GitHub, and your agents code in the repositories you pick.": "Taskdesk schickt Fehlerberichte über GitHub, und deine Agenten programmieren in den Repositories, die du wählst.",
   "Type this code on GitHub:": "Gib diesen Code bei GitHub ein:",
   "Waiting for GitHub…": "Warte auf GitHub…",
+  "Finish signing in on GitHub. Taskdesk continues automatically.": "Anmeldung bei GitHub abschließen. Taskdesk macht automatisch weiter.",
   "Making a code…": "Code wird erstellt…",
   "The server started": "Der Server ist gestartet",
   "Taskdesk’s code": "Der Code von Taskdesk",

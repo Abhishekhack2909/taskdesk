@@ -211,7 +211,7 @@ export function TourSignIn({ provider, spec, tab, terminal, openAutomatically = 
             {link.code && !(remote?.state === 'open' && remoteCode) && <CopySignInLink key={link.code} code={link.code} />}
           </div>
           {!(remote?.state === 'open') && (
-            <p className="tm-note">{provider === 'antigravity' && showPasteCode ? tr('Sign in with Google, then paste the code here.') : link.code ? tr('Enter this one-time code on the sign-in page.') : tr('Finish signing in in your browser. Taskdesk checks the connection automatically.')}</p>
+            <p className="tm-note">{provider === 'antigravity' && showPasteCode ? tr('Sign in with Google, then paste the code here.') : provider === 'github' && link.code ? tr('Finish signing in on GitHub. Taskdesk continues automatically.') : link.code ? tr('Enter this one-time code on the sign-in page.') : tr('Finish signing in in your browser. Taskdesk checks the connection automatically.')}</p>
           )}
           {showPasteCode && (provider === 'antigravity' ? codeForm : (
             <TourMore summary={tr('Use a sign-in code instead')}>
@@ -220,7 +220,7 @@ export function TourSignIn({ provider, spec, tab, terminal, openAutomatically = 
           ))}
         </>
       ) : (
-        <p className="tm-note" role="status">{tr('Getting your sign-in link…')}</p>
+        <Shimmer className="tm-note">{tr('Getting your sign-in link…')}</Shimmer>
       )}
       {terminal && spec.id && (
         <div className="tm-term"><TerminalPane key={spec.id} spec={spec} onClose={onHideTerminal ?? (() => {})} /></div>

@@ -3,7 +3,7 @@ import SwiftUI
 /// The agent's steps in the chat, as on the web (web/ToolSteps.tsx): a run of tool calls as one group line ("Read 3
 /// files, ran 2 commands"), each step as icon + label (the server sets them, web/toolitem.ts), opened: its arguments as
 /// key/value lines, its command in a shell block, then its output. A group of one step shows that step. While the agent
-/// works on the group's last step, the line shows that step's label, shimmering.
+/// works on the group's last step, the line shows that step's label with a calm live dot; only the opened step shimmers while waiting for output.
 /// The group line's rule is web/toolgroup.ts; ToolStepsTests runs web/toolgroup.cases.json.
 enum ToolSteps {
     /// Which kind the line names first when two have as many steps.
@@ -165,6 +165,7 @@ struct ToolStepRow: View {
 
     var body: some View {
         let failed = ToolSteps.failed(event)
+        let running = live && ToolSteps.running(event)
         VStack(alignment: .leading, spacing: 4) {
             Button { withAnimation(.snappy) { open.toggle() } } label: {
                 HStack(spacing: 6) {
@@ -172,7 +173,7 @@ struct ToolStepRow: View {
                         .font(.system(size: 11, weight: .medium)).frame(width: 15)
                         .foregroundStyle(failed ? Palette.danger : Palette.inkFaint)
                     Text(ToolSteps.label(event)).font(.callout).lineLimit(1)
-                        .modifier(LiveShimmer(on: live && ToolSteps.running(event)))
+                    if running { Dot(tone: .ok, size: .sm) }
                     DiffStat(added: event.added ?? 0, removed: event.removed ?? 0)
                     if failed { Dot(tone: .bad, size: .sm) }
                 }
@@ -199,7 +200,7 @@ struct ToolStepRow: View {
                     .background(Palette.surfaceHover, in: RoundedRectangle(cornerRadius: 6))
             }
             if ToolSteps.running(event) {
-                Text(tr("Running…")).font(.caption).foregroundStyle(Palette.inkFaint)
+                ShimmerText(tr("Running…"), font: .caption)
             } else {
                 Text(event.result.flatMap { $0.isEmpty ? nil : $0 } ?? tr("(no output)"))
                     .font(.caption.monospaced()).lineLimit(30).textSelection(.enabled)
@@ -225,11 +226,12 @@ struct ToolGroup: View {
                 Button { withAnimation(.snappy) { open.toggle() } } label: {
                     HStack(spacing: 6) {
                         Image(systemName: "chevron.right").font(.system(size: 9, weight: .bold)).rotationEffect(.degrees(open ? 90 : 0))
-                        Text(title).font(.callout).lineLimit(1).modifier(LiveShimmer(on: working))
+                        Text(title).font(.callout).lineLimit(1)
+                        if working { Dot(tone: .ok, size: .sm) }
                         DiffStat(added: tools.reduce(0) { $0 + ($1.added ?? 0) }, removed: tools.reduce(0) { $0 + ($1.removed ?? 0) })
                         if tools.contains(where: ToolSteps.failed) { Dot(tone: .bad, size: .sm) }
                     }
-                    .foregroundStyle(Palette.inkFaint)
+                    .foregroundStyle(working ? Palette.inkMuted : Palette.inkFaint)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -251,13 +253,5 @@ struct ToolGroup: View {
     private var title: String {
         if working, let last = tools.last { return ToolSteps.label(last) }
         return ToolSteps.text(tools.map(ToolSteps.step), lang: l10n.lang) { tr($0, $1) }
-    }
-}
-
-/// The step the agent works on: its text shimmers.
-private struct LiveShimmer: ViewModifier {
-    let on: Bool
-    func body(content: Content) -> some View {
-        if on { content.shimmer() } else { content }
     }
 }

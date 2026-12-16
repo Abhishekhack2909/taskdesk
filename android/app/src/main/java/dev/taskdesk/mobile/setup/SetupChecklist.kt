@@ -42,6 +42,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonObject
 import dev.taskdesk.mobile.ui.ShimmerMark
+import dev.taskdesk.mobile.ui.StatusKind
+import dev.taskdesk.mobile.ui.StatusMark
 
 /** The setup checklist's pure parts (GET /api/setup-items, server/setupitems.ts), tested in PhoneSetupTest. */
 object Checklist {
@@ -108,7 +110,7 @@ private fun Item(api: Api, item: JsonObject, busy: Boolean, act: (String, String
             Box(Modifier.size(20.dp), contentAlignment = Alignment.Center) {
                 when (state) {
                     "done" -> Text("✓", color = p.live, fontWeight = FontWeight.Bold) // i18n-ignore: a tick
-                    "running" -> ShimmerMark(size = 16.dp)
+                    "running" -> StatusMark(StatusKind.WORKING)
                     "todo" -> Text("○", color = p.inkMuted) // i18n-ignore: a circle
                     else -> Text("–", color = p.inkFaint) // i18n-ignore: a dash
                 }

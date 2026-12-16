@@ -152,6 +152,7 @@ export const DE_LOGINS: Record<string, string> = {
   'Enter this code at Microsoft:': 'Gib diesen Code bei Microsoft ein:',
   'Open Microsoft': 'Microsoft öffnen',
   'Waiting for Microsoft…': 'Warte auf Microsoft…',
+  'Finish signing in at Microsoft. Taskdesk continues automatically.': 'Anmeldung bei Microsoft abschließen. Taskdesk macht automatisch weiter.',
   'Getting a code from Microsoft…': 'Code von Microsoft wird geholt…',
   '{name}: signed in again. Your chats use it from their next turn.': '{name}: wieder angemeldet. Deine Chats nutzen es ab ihrem nächsten Zug.',
   'the sign-in did not finish': 'die Anmeldung wurde nicht abgeschlossen',
