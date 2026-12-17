@@ -11,7 +11,6 @@
 // Data per person: <data>/channels/slack/<person>/config.json (allowlist, the DM channel, the app's names) and
 // secret.json (the bot token xoxb-… and the app-level token xapp-…), 0600 in a 0700 folder. Routes: routes/channels.ts.
 // Plain fetch and Node's own WebSocket, no library.
-import diagnostics_channel from 'node:diagnostics_channel';
 import path from 'node:path';
 import { MEDIA_MAX, readMediaFor } from './routes/media.ts';
 import { addChannelApi } from './routes/channels.ts';
@@ -47,28 +46,21 @@ export const SLACK_MANIFEST = {
 };
 export const manifestLink = () => `https://api.slack.com/apps?new_app=1&manifest_json=${encodeURIComponent(JSON.stringify(SLACK_MANIFEST))}`;
 
-async function call<T = Record<string, unknown>>(token: string, method: string, body?: Record<string, unknown>, retries = 2): Promise<T> {
-  const encoded = new URLSearchParams(Object.entries(body ?? {}).filter(([, v]) => v !== undefined).map(([k, v]) => [k, typeof v === 'string' ? v : JSON.stringify(v)]));
-  for (let attempt = 0; ; attempt++) {
-    const r = await fetch(`${API()}/${method}`, {
-      method: 'POST',
-      // Form-encoded: every method takes it (the read methods, users.info and bots.info, take no JSON); blocks and
-      // file lists go as JSON strings.
-      headers: { authorization: `Bearer ${token}`, 'content-type': 'application/x-www-form-urlencoded' },
-      body: encoded,
-    });
-    const j = (await r.json().catch(() => ({}))) as { ok?: boolean; error?: string } & T;
-    if (j.ok) return j;
-    const retryAfter = Number(r.headers.get('retry-after')) || undefined;
-    if ((r.status === 429 || j.error === 'ratelimited') && attempt < retries) {
-      await new Promise((res) => setTimeout(res, (retryAfter ?? 1) * 1000));
-      continue;
-    }
-    const e = new Error(`Slack ${method}: ${j.error ?? r.status}`) as Error & { code?: string; retry?: number };
+async function call<T = Record<string, unknown>>(token: string, method: string, body?: Record<string, unknown>): Promise<T> {
+  const r = await fetch(`${API()}/${method}`, {
+    method: 'POST',
+    // Form-encoded: every method takes it (the read methods, users.info and bots.info, take no JSON); blocks and
+    // file lists go as JSON strings.
+    headers: { authorization: `Bearer ${token}`, 'content-type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams(Object.entries(body ?? {}).filter(([, v]) => v !== undefined).map(([k, v]) => [k, typeof v === 'string' ? v : JSON.stringify(v)])),
+  });
+  const j = (await r.json().catch(() => ({}))) as { ok?: boolean; error?: string } & T;
+  if (!j.ok) {
+    const e = new Error(`Slack ${method}: ${j.error ?? r.status}`) as Error & { code?: string };
     e.code = j.error;
-    e.retry = retryAfter;
     throw e;
   }
+  return j;
 }
 
 // ---------- text ----------
@@ -274,18 +266,12 @@ async function connect(person: string | null) {
       await new Promise<void>((resolve, reject) => {
         const ws = new WebSocket(url);
         conn.ws = ws;
-        // Slack sends WebSocket Ping frames and JSON events; monitor both so an idle healthy line stays open.
+        // Slack sends WebSocket Ping frames (kept alive by the runtime) and JSON events; close only if 5 minutes pass without an event.
         let quiet: NodeJS.Timeout | undefined;
         const alive = () => {
           clearTimeout(quiet);
           quiet = setTimeout(() => ws.close(), 5 * 60_000);
         };
-        const onPing = (msg: unknown) => {
-          const w = (msg as { websocket?: unknown } | undefined)?.websocket;
-          if (!w || w === ws) alive();
-        };
-        const pingChannel = diagnostics_channel.channel('undici:websocket:ping');
-        pingChannel.subscribe(onPing);
         ws.onopen = alive;
         ws.onmessage = (m) => {
           if (conn.stop) return void ws.close();
@@ -312,14 +298,13 @@ async function connect(person: string | null) {
         };
         ws.onclose = () => {
           clearTimeout(quiet);
-          pingChannel.unsubscribe(onPing);
           resolve();
         };
         ws.onerror = () => reject(new Error('WebSocket error'));
       });
     } catch (e) {
       if (conn.stop) break;
-      const err = e as Error & { code?: string; retry?: number };
+      const err = e as Error & { code?: string };
       if (err.code === 'invalid_auth' || err.code === 'not_authed' || err.code === 'account_inactive' || err.code === 'token_revoked') {
         conn.state = 'error';
         conn.error = 'Slack refused the app-level token. Add the tokens again.';
@@ -327,10 +312,6 @@ async function connect(person: string | null) {
         return;
       }
       console.error(`[slack] ${key}: ${err.message}`);
-      if (err.retry) {
-        await new Promise((r) => setTimeout(r, err.retry! * 1000));
-        continue;
-      }
     }
     if (conn.stop) break;
     conn.state = 'connecting';
