@@ -197,9 +197,15 @@ test('hello catches up missed paginated DMs in order, dedupes Socket Mode retrie
 
   // Warning disconnect must not close the live socket.
   const prevSock = sock;
+  const opens = () => calls.filter((c) => c.method === 'apps.connections.open').length;
+  const opensBefore = opens();
   sock!.send(JSON.stringify({ type: 'disconnect', reason: 'warning' }));
-  await new Promise((r) => setTimeout(r, 150));
+  // A DM after it on the same socket: once its answer is posted, the warning before it was handled.
+  const beforeSentinel = posted().length;
+  dm('UADA00001', 'help');
+  await until('the DM after the warning is answered', () => posted().length > beforeSentinel, 3000);
   assert.equal(sock, prevSock);
+  assert.equal(opens(), opensBefore, 'a warning opens no new connection');
   assert.equal(sock!.readyState, 1);
 
   // Simulate offline missed commands ("help" at 10.2, "stop" at 10.3) across two backward-paginated history pages.
@@ -227,7 +233,12 @@ test('hello catches up missed paginated DMs in order, dedupes Socket Mode retrie
 
   // Replaying "stop" (10.3) via Socket Mode must be deduplicated cleanly.
   sock!.send(JSON.stringify({ type: 'events_api', envelope_id: 'dup1', payload: { event: { type: 'message', channel: 'D0001', channel_type: 'im', user: 'UADA00001', text: 'stop', ts: '10.3' } } }));
-  await new Promise((r) => setTimeout(r, 150));
+  // Events are handled one after the other (inOrder): once a later DM's answer is posted, the replay was handled
+  // before it, and posted nothing.
+  const helps = () => posted().filter((c) => /Write or speak to me/.test(c.body.text)).length;
+  const helpsBefore = helps();
+  dm('UADA00001', 'help');
+  await until('the DM after the replay is answered', () => helps() > helpsBefore, 3000);
 
   const histCalls = calls.filter((c) => c.method === 'conversations.history');
   assert.equal(histCalls[0].body.cursor, undefined);
@@ -235,7 +246,7 @@ test('hello catches up missed paginated DMs in order, dedupes Socket Mode retrie
   assert.equal(histCalls[0].body.limit, '100');
   assert.ok(histCalls[0].body.oldest);
   assert.equal(histCalls[1].body.cursor, 'page2');
-  assert.equal(posted().length, preCatchUpPosts + 2);
+  assert.equal(posted().length, preCatchUpPosts + 3, 'the two missed DMs and the DM after the replay, nothing for the replay');
   historyHandler = null;
   sl.slackUnlink(null);
 });
